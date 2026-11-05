@@ -47,6 +47,19 @@ typedef enum {
 
 enum { PASS_VALUE = 0, PASS_READ = 1, PASS_EDIT = 2 };
 
+/* What the type checker knows about a type. */
+typedef enum {
+    TY_I8, TY_I16, TY_I32, TY_I64, TY_U8, TY_U16, TY_U32, TY_U64, TY_F64, TY_BOOL, TY_VOID, TY_STRUCT, TY_ARRAY, TY_PTR,
+    TY_LITERAL, TY_FLOAT_LITERAL, TY_UNDEFINED, TY_STRING
+} TypeKind;
+
+typedef struct Type {
+    TypeKind kind;
+    struct Type *elem;      /* TY_ARRAY, TY_PTR: what it holds */
+    int64_t len;            /* TY_ARRAY: the length, or -1 for an unsized borrow */
+    const struct Node *def; /* TY_STRUCT: the N_STRUCT */
+} Type;
+
 typedef struct Node {
     NodeKind kind;
     int line;
@@ -59,9 +72,11 @@ typedef struct Node {
     struct Node *c;
     struct Node *d;
     struct Node *next;  /* the next item in a list */
+    Type *type;         /* set by the type checker: an expression's type, or a declaration's */
 } Node;
 
 Node *parse_program(const char *file, const TokenList *tokens);
 void dump_node(const Node *n);
+void check_program(const char *file, Node *program);
 
 #endif

@@ -1,0 +1,39 @@
+# `struct`
+
+*Types.*
+
+## Synopsis
+
+```
+struct Name {
+    T field;
+}
+```
+
+## Description
+
+Declares a group of named fields, held inline. A struct has to be declared before it is used as a type, and cannot hold itself by value, though it can hold a `ptr` to itself.
+
+## Example
+
+```fahr
+struct Point {
+    i64 x;
+    i64 y;
+}
+
+void f(edit Point p) {
+    p.x = 1;
+}
+i64 main() {
+    return 0;
+}
+```
+
+## Notes
+
+Signed fields are never proved, as anything could have written them.
+
+## See also
+
+[member](member.md), [ptr](ptr.md)

@@ -59,11 +59,11 @@ static char *read_file(const char *path)
  *
  *   int main(int argc, char **argv);
  *
- * Runs the compiler. So far it parses and prints the syntax tree, as code generation does not exist yet.
+ * Runs the compiler. So far it parses and checks a program, as code generation does not exist yet.
  *
  * Parameters
  *   argc - the argument count
- *   argv - --dump, then the source file
+ *   argv - --dump to print the syntax tree or --check to type check, then the source file
  *
  * Return value
  *   0 on success, 1 for a compile error, 2 for wrong arguments.
@@ -73,14 +73,20 @@ int main(int argc, char **argv)
     const char *path;
     char *src;
     TokenList tokens;
-    if (argc != 3 || strcmp(argv[1], "--dump") != 0) {
-        fprintf(stderr, "usage: mfc --dump file.fahr\n");
+    Node *tree;
+    if (argc != 3 || (strcmp(argv[1], "--dump") != 0 && strcmp(argv[1], "--check") != 0)) {
+        fprintf(stderr, "usage: mfc --dump file.fahr\n       mfc --check file.fahr\n");
         return 2;
     }
     path = argv[2];
     src = read_file(path);
     lex_source(path, src, &tokens);
-    dump_node(parse_program(path, &tokens));
+    tree = parse_program(path, &tokens);
+    if (strcmp(argv[1], "--check") == 0) {
+        check_program(path, tree);
+        return 0;
+    }
+    dump_node(tree);
     printf("\n");
     return 0;
 }

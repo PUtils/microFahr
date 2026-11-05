@@ -7,7 +7,7 @@ CCOMP  ?= ccomp
 CLANG  ?= clang
 PYTHON ?= python3
 BUILD   = build
-SRC     = src/main.c src/lex.c src/parse.c
+SRC     = src/main.c src/lex.c src/parse.c src/check.c
 HDR     = src/lex.h src/ast.h
 
 .PHONY: all test clean
@@ -25,6 +25,9 @@ $(BUILD)/mfc_asan: $(SRC) $(HDR)
 test: $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/check_docs.py $(SRC)
 	$(PYTHON) tests/parse.py $(BUILD)/mfc $(BUILD)/mfc_asan
+	$(PYTHON) tests/check.py $(BUILD)/mfc $(BUILD)/mfc_asan
+	$(PYTHON) tests/check_reference.py $(BUILD)/mfc
+	$(PYTHON) tools/gen_internals.py --check
 
 clean:
 	rm -rf $(BUILD)

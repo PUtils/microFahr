@@ -1,0 +1,37 @@
+# `in`, `..`
+
+*Keywords and statements.*
+
+## Synopsis
+
+```
+value in from..to
+```
+
+## Description
+
+Tests that a value is at least `from` and below `to`, the same as `value >= from and value < to`. It proves the range inside the branch, and can use `.len` as its end.
+
+## Example
+
+```fahr
+global {
+    u8[8] a;
+}
+
+void f(i64 i) {
+    if (i is Undefined) {
+        return;
+    }
+    if (i in 0..8) {
+        a[i] = 1;
+    }
+}
+i64 main() {
+    return 0;
+}
+```
+
+## See also
+
+[index-operator](index-operator.md), [proof](proof.md)

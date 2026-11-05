@@ -1,0 +1,36 @@
+# Proof
+
+*Concepts.*
+
+## Description
+
+The compiler tracks what is proved through the code, with no marker in the types. **A value has to be proved not to be Undefined** before use in a condition, an index, a host call's argument or a divisor.
+
+**Proved:** a literal, a value after a test, a counter in a recognised [for](for.md), an unsigned value, and arithmetic on proved values when their ranges show it cannot overflow.
+
+**Not proved:** a function's parameters and results, and signed array elements and struct fields, as any of them could hold `Undefined`. A signature does not say.
+
+**A proof ends** when the variable is assigned, after a branch or loop that writes it, and for globals and pointers after any call.
+
+The compiler can be too cautious: a correct program may not compile until a test is written out. That is the intended trade.
+
+## Example
+
+```fahr-refused
+global {
+    u8[8] a;
+}
+
+void f(i64 i) {
+    a[i] = 1;
+}
+i64 main() {
+    return 0;
+}
+```
+
+This example is refused by the compiler, on purpose.
+
+## See also
+
+[undefined](undefined.md), [index-operator](index-operator.md), [divide](divide.md)

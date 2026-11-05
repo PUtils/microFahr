@@ -346,7 +346,8 @@ static Node *parse_postfix(Parser *ps)
  *
  *   static Node *parse_unary(Parser *ps);
  *
- * Parses negation, which binds tighter than as, so -x as u8 is (-x) as u8.
+ * Parses negation, and a C-style cast, (u8)x, which means the same as x as u8. Both bind tighter than as, so -x as u8 is (-x) as u8. A parenthesis
+ * opens a cast only when a built-in type comes right after it, so (x) is still a grouping.
  *
  * Parameters
  *   ps - the parser
@@ -360,6 +361,14 @@ static Node *parse_unary(Parser *ps)
         Node *n = node(ps, N_UNARY);
         n->text = "-";
         ps->t = ps->t + 1;
+        n->a = parse_unary(ps);
+        return n;
+    }
+    if (at(ps, T_LPAREN) && ps->t[1].kind == T_TYPE) {
+        Node *n = node(ps, N_CAST);
+        ps->t = ps->t + 1;
+        n->b = parse_type(ps, 0);
+        expect(ps, T_RPAREN);
         n->a = parse_unary(ps);
         return n;
     }
@@ -687,7 +696,7 @@ static Node *parse_if(Parser *ps)
  *   The node.
  *
  * Errors
- *   A compile error for an expression whose value is never used.
+ *   A compile error for an expression whose value is never used, or a declaration of a type that does not exist.
  */
 static Node *parse_simple(Parser *ps)
 {
@@ -716,6 +725,9 @@ static Node *parse_simple(Parser *ps)
         n->b = parse_expr(ps);
         parse_after_value(ps, n);
         return n;
+    }
+    if (e->kind == N_NAME && at(ps, T_NAME)) {
+        mf_error(ps->file, e->line, e->col, "this type does not exist", e->text);
     }
     if (e->kind != N_CALL) {
         fail(ps, "a value is computed here and never used, before");

@@ -98,12 +98,12 @@ for correct code, the program does not compile until the check is written out, w
 letter or `_` comes right after it, so `x-1` is a subtraction and `my-value` is one name, and `a - b` needs its spaces.
 
 **Conditions** have two spellings, `or` `and` `not`, and `|` `&` `!`, which mean the same. There are no bitwise operators, so no `^`, `<<` or `>>`.
-Fahr adds implication and equivalence, `=>` and `<=>`.
+Fahr adds bitwise operators, and implication and equivalence, `=>` and `<=>`.
 
 **`++` and `--` are statements,** before or after the name, and not part of an expression, so `a[i++] = i++` is never a question. On a signed variable they
 follow the same rule as any addition: the result is not proved, unless the compiler knows the range, as in a `for`.
 
-**No implicit conversions.** `as` is always written, as the fire's `heat[y][x] as u16` shows. To an unsigned type it keeps the
+**No implicit conversions.** `as` or a C-style cast is always written, as the fire's `heat[y][x] as u16` shows, and `(u16)heat[y][x]` means the same. To an unsigned type it keeps the
 low bits. To a signed type it gives `Undefined` if the value does not fit.
 
 **Words, not symbols, for `and`, `or` and `not`,** and conditions must be `bool`, so `if (n)` is an error.
@@ -246,9 +246,11 @@ settings are allowing unproved division, and forbidding `skip`. Its format is no
 
 ## Open questions
 
-1. **How `i8`, `i16` and `i32` are checked.** MicroFahr has all of `i8` to `i64`, and proves them out for Fahr, which goes from `i8` to
+1. **A variable with no value yet.** `u8[8] line;` on the stack could hold what an earlier call left. Either the compiler clears it, which costs time on large arrays, or reading one before writing it is a compile error, which is harder to prove for arrays. Not decided.
+
+2. **How `i8`, `i16` and `i32` are checked.** MicroFahr has all of `i8` to `i64`, and proves them out for Fahr, which goes from `i8` to
    `i256`. `cadd` covers 64 bits. Likely design: registers hold narrow values sign-extended, with `Undefined` as the 64-bit word. A checked
    operation is `cadd`, then a range test, which costs more than `i64`. In memory, each width reserves its own lowest value. Not measured.
-2. **Unsigned arithmetic wrapping silently.** Life's `n` and the fire's temperatures want it. But `u64` subtraction wrapping
+3. **Unsigned arithmetic wrapping silently.** Life's `n` and the fire's temperatures want it. But `u64` subtraction wrapping
    is a classic bug, and it has no `Undefined`. Is wrapping enough, or should there be a checked option?
-3. **Does `f64` need anything?** NaN already does `Undefined`'s job, so `f64` probably keeps its own rules.
+4. **Does `f64` need anything?** NaN already does `Undefined`'s job, so `f64` probably keeps its own rules.

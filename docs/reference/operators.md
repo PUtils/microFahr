@@ -1,0 +1,32 @@
+# Operator precedence
+
+*Concepts.*
+
+## Description
+
+From tightest to loosest:
+
+| Level | Operators |
+|---|---|
+| 1 | `f()`, `a[i]`, `a.b` |
+| 2 | Unary `-`, `(T)x` |
+| 3 | `as` |
+| 4 | `*`, `/`, `%` |
+| 5 | `+`, `-` |
+| 6 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `is`, `in`, which do not chain |
+| 7 | `not`, `!` |
+| 8 | `and`, `&` |
+| 9 | `or`, `\|` |
+
+`not` and `!` sit below comparison, unlike C. See [not](not.md). Fahr adds implication and equivalence, `=>` and `<=>`.
+
+## Example
+
+```fahr
+bool f(u8 a) {
+    return not a + 1 * 2 == 3 and a < 9;
+}
+i64 main() {
+    return 0;
+}
+```
