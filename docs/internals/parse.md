@@ -170,7 +170,7 @@ Parses a call's arguments, after its opening parenthesis, up to and including th
 static Node *parse_alloc(Parser *ps);
 ```
 
-Parses alloc<T>(count), which asks for room for count values of T, and gives a ptr<T[]>. It may fail, which
+Parses alloc<T>(count), which asks for room for count values of T, and gives a T[] *. It may fail, which
 gives Undefined, and the program has to deal with that. free(p) is an ordinary call.
 
 
@@ -186,7 +186,7 @@ gives Undefined, and the program has to deal with that. free(p) is an ordinary c
 
 **Example**
 
-- ptr<u8[]> buffer = alloc<u8>(1024) else { ret 1; };
+- u8[] * buffer = alloc<u8>(1024) else { ret 1; };
 
 ## `parse_primary`
 
@@ -658,16 +658,15 @@ Parses one top-level item, other than the global block: a host call, a struct or
 ## `parse_program`
 
 ```c
-Node *parse_program(const char *file, const TokenList *tokens);
+Node *parse_program(const TokenList *tokens);
 ```
 
-Parses a whole file into a syntax tree.
+Parses every file's tokens into one syntax tree.
 
 
 **Parameters**
 
-- file   - the file's name, for error messages
-- tokens - the tokens from lex_source, ending in T_EOF
+- tokens - the tokens from lex_source, with T_EOF ending each file
 
 
 **Return value**
@@ -683,7 +682,7 @@ Parses a whole file into a syntax tree.
 
 **Example**
 
-- lex_source("life.fahr", text, &tokens); Node *tree = parse_program("life.fahr", &tokens);
+- lex_source("life.fahr", text, &tokens); Node *tree = parse_program(&tokens);
 
 ## `dump_list`
 

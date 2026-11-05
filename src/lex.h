@@ -23,6 +23,7 @@ typedef struct {
     const char *text;   /* the spelling; for T_STRING, the bytes after escapes */
     uint64_t value;     /* T_INT, T_CHAR: the value. T_STRING: the length in bytes */
     const char *label;  /* the label this token came from, or NULL */
+    const char *file;   /* the file it was read from */
 } Token;
 
 typedef struct {

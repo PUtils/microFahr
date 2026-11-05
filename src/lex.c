@@ -168,6 +168,7 @@ static void push(Lexer *lx, const Token *t)
     }
     lx->out.items[lx->out.count] = *t;
     lx->out.items[lx->out.count].label = NULL;
+    lx->out.items[lx->out.count].file = lx->file;
     lx->out.count = lx->out.count + 1;
 }
 
@@ -831,7 +832,8 @@ static void lex_label(Lexer *lx)
  *
  *   void lex_source(const char *file, const char *src, TokenList *out);
  *
- * Turns source text into tokens. Whitespace and comments are dropped. The list always ends with T_EOF.
+ * Turns source text into tokens, added to what earlier calls produced, so that files named together share one stream and one set of labels.
+ * Whitespace and comments are dropped. Each file ends with T_EOF.
  *
  * Parameters
  *   file - the file's name, for error messages
@@ -856,10 +858,6 @@ void lex_source(const char *file, const char *src, TokenList *out)
     lx.p = src;
     lx.line = 1;
     lx.col = 1;
-    lx.out.items = NULL;
-    lx.out.count = 0;
-    lx.room = 0;
-    lx.label_count = 0;
     for (;;) {
         skip_space(&lx);
         if (*lx.p == 0) {

@@ -1,9 +1,18 @@
 # MicroFahr
 
 The first thin slice of Fahr: a small language that compiles to [nanoFahr](https://github.com/PUtils/nanoFahr).
-Nothing is built yet. See [the design](docs/design.md).
+It compiles real programs, and it is tested, not yet proved. See [the design](docs/design.md).
+
+```bash
+mfc examples/life.fahr -o life
+./life
+```
+
+`life` is an ordinary executable: your program, plus nanoFahr's machine to keep it in its sandbox. It needs nothing else to run. `examples/fire.fahr` builds the same way and opens a window.
 
 ## Building
+
+It needs [nanoFahr](https://github.com/PUtils/nanoFahr) beside this repository, or `NANOFAHR=path`, CompCert, and a static raylib, in `RAYLIB=path`, by default `/opt/homebrew`. `build/mfc` is then one file you can put anywhere. `make install PREFIX=/opt/homebrew` puts it and its manual page on your path, so `mfc` and `man mfc` work.
 
 ```bash
 make test

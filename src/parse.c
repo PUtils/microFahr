@@ -8,7 +8,6 @@
 #define MAX_STRUCTS 256
 
 typedef struct {
-    const char *file;
     const Token *t;
     const char *structs[MAX_STRUCTS];
     int struct_count;
@@ -35,7 +34,7 @@ static Node *parse_statement(Parser *ps);
  */
 static void fail(const Parser *ps, const char *message)
 {
-    mf_error(ps->file, ps->t->line, ps->t->col, message, ps->t->kind == T_EOF ? NULL : ps->t->text);
+    mf_error(ps->t->file, ps->t->line, ps->t->col, message, ps->t->kind == T_EOF ? NULL : ps->t->text);
 }
 
 /* node
@@ -64,6 +63,7 @@ static Node *node(const Parser *ps, NodeKind kind)
     n->kind = kind;
     n->line = ps->t->line;
     n->col = ps->t->col;
+    n->file = ps->t->file;
     return n;
 }
 
@@ -128,7 +128,7 @@ static const Token *expect(Parser *ps, TokenKind kind)
 {
     const Token *t = ps->t;
     if (kind == T_NAME && t->label != NULL) {
-        mf_error(ps->file, t->line, t->col, "this name is taken by a label", t->label);
+        mf_error(t->file, t->line, t->col, "this name is taken by a label", t->label);
     }
     if (t->kind == T_INC || t->kind == T_DEC) {
         fail(ps, "++ and -- are whole statements, and cannot be part of an expression:");
@@ -216,7 +216,7 @@ static Node *parse_arguments(Parser *ps)
  *
  *   static Node *parse_alloc(Parser *ps);
  *
- * Parses alloc<T>(count), which asks for room for count values of T, and gives a ptr<T[]>. It may fail, which
+ * Parses alloc<T>(count), which asks for room for count values of T, and gives a T[] *. It may fail, which
  * gives Undefined, and the program has to deal with that. free(p) is an ordinary call.
  *
  * Parameters
@@ -226,7 +226,7 @@ static Node *parse_arguments(Parser *ps)
  *   The N_ALLOC node.
  *
  * Example
- *   ptr<u8[]> buffer = alloc<u8>(1024) else { ret 1; };
+ *   u8[] * buffer = alloc<u8>(1024) else { ret 1; };
  */
 static Node *parse_alloc(Parser *ps)
 {
@@ -746,7 +746,7 @@ static Node *parse_simple(Parser *ps)
         return n;
     }
     if (e->kind == N_NAME && at(ps, T_NAME)) {
-        mf_error(ps->file, e->line, e->col, "this type does not exist", e->text);
+        mf_error(e->file, e->line, e->col, "this type does not exist", e->text);
     }
     if (e->kind != N_CALL) {
         fail(ps, "a value is computed here and never used, before");
@@ -1078,13 +1078,12 @@ static Node *parse_item(Parser *ps)
 
 /* parse_program
  *
- *   Node *parse_program(const char *file, const TokenList *tokens);
+ *   Node *parse_program(const TokenList *tokens);
  *
- * Parses a whole file into a syntax tree.
+ * Parses every file's tokens into one syntax tree.
  *
  * Parameters
- *   file   - the file's name, for error messages
- *   tokens - the tokens from lex_source, ending in T_EOF
+ *   tokens - the tokens from lex_source, with T_EOF ending each file
  *
  * Return value
  *   The N_PROGRAM node, whose a is the first item, linked through next. Globals appear as N_GVAR items
@@ -1094,21 +1093,26 @@ static Node *parse_item(Parser *ps)
  *   A compile error for anything that is not valid MicroFahr syntax. The first error stops the compiler.
  *
  * Example
- *   lex_source("life.fahr", text, &tokens); Node *tree = parse_program("life.fahr", &tokens);
+ *   lex_source("life.fahr", text, &tokens); Node *tree = parse_program(&tokens);
  */
-Node *parse_program(const char *file, const TokenList *tokens)
+Node *parse_program(const TokenList *tokens)
 {
     Parser ps;
     Node *program;
     Node **tail;
-    ps.file = file;
     ps.t = tokens->items;
     ps.struct_count = 0;
     ps.seen_global = 0;
     program = node(&ps, N_PROGRAM);
     tail = &program->a;
-    while (!at(&ps, T_EOF)) {
-        if (at(&ps, T_GLOBAL)) {
+    for (;;) {
+        /* A file's end is only allowed here, between items, so nothing can start in one file and finish in the next. */
+        if (at(&ps, T_EOF)) {
+            if (ps.t == tokens->items + tokens->count - 1) {
+                break;
+            }
+            ps.t = ps.t + 1;
+        } else if (at(&ps, T_GLOBAL)) {
             Node *g = parse_global(&ps);
             *tail = g;
             while (*tail != NULL) {

@@ -453,13 +453,89 @@ Finds the variable an lvalue is part of.
 
 - The name, for a name, an index or a field, otherwise NULL.
 
+## `calls_free`
+
+```c
+static int calls_free(const Checker *c, const Node *n);
+```
+
+Tests whether code calls free, or a function already known to be able to. Every file is compiled together and there are no function pointers, so this sees
+every call there is.
+
+
+**Parameters**
+
+- c - the checker
+- n - the code, and everything after it in its list if n is in one
+
+
+**Return value**
+
+- 1 if it could free something, otherwise 0.
+
+## `expr_may_free`
+
+```c
+static int expr_may_free(const Checker *c, const Node *n);
+```
+
+Tests whether working out one expression could free something, leaving out whatever follows it in a list.
+
+
+**Parameters**
+
+- c - the checker
+- n - the expression
+
+
+**Return value**
+
+- 1 if it could, otherwise 0.
+
+## `find_freeing_functions`
+
+```c
+static void find_freeing_functions(const Checker *c);
+```
+
+Marks every function that could free something, directly or through what it calls, repeating until nothing changes, which is what handles recursion.
+
+
+**Parameters**
+
+- c - the checker
+
+
+**Return value**
+
+- None.
+
+## `through_pointer`
+
+```c
+static int through_pointer(const Node *n);
+```
+
+Tests whether a place in memory is reached by following a pointer, so that freeing could take it away. Its parts have to be checked already.
+
+
+**Parameters**
+
+- n - the expression
+
+
+**Return value**
+
+- 1 if it is, otherwise 0.
+
 ## `after_call`
 
 ```c
 static void after_call(Checker *c);
 ```
 
-Drops what any call could change: a global could be written, and a pointer could be freed.
+Drops what any call could change: a global could be written, and a pointer could be freed. So an index proved below the length of a global's array or
+of what a pointer points at no longer is, as it could be a different, shorter one now, even though the index itself did not change.
 
 
 **Parameters**
@@ -1111,7 +1187,7 @@ Works out the type of every top-level declaration, so that functions can call ea
 ## `check_program`
 
 ```c
-void check_program(const char *file, Node *program);
+void check_program(Node *program);
 ```
 
 Checks a whole program, and records every expression's type in the tree, for code generation.
@@ -1119,7 +1195,6 @@ Checks a whole program, and records every expression's type in the tree, for cod
 
 **Parameters**
 
-- file    - the file's name, for error messages
 - program - the N_PROGRAM from parse_program
 
 
@@ -1135,5 +1210,5 @@ Checks a whole program, and records every expression's type in the tree, for cod
 
 **Example**
 
-- Node *tree = parse_program(path, &tokens);
-- check_program(path, tree);
+- Node *tree = parse_program(&tokens);
+- check_program(tree);

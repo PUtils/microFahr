@@ -10,7 +10,7 @@ void window_show(read u8[] rgba)
 
 ## Description
 
-Shows a finished frame, and waits for the next one, so a program needs no clock.
+Shows a finished frame, four bytes a pixel in red, green, blue, alpha order, from the top, and waits for the next one, so a program needs no clock. A frame of the wrong size, or with no window open, is ignored. It is capability 4 in the host `mfc` builds in.
 
 ## Notes
 

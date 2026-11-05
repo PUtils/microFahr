@@ -10,7 +10,7 @@ i64 window_open(i64 w, i64 h)
 
 ## Description
 
-Opens a window.
+Opens a window showing a frame of `w` by `h` pixels, scaled to fit as it is resized. It gives 0, or -1 if it could not, or one is already open. It is capability 3 in the host `mfc` builds in.
 
 ## Notes
 

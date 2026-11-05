@@ -45,7 +45,7 @@ def main():
     want = {}
     index = "# The compiler's functions\n\nGenerated from the documentation blocks in `src/`, by `tools/gen_internals.py`. Edit the source, not these pages.\n\n"
     count = 0
-    for path in sorted(glob.glob(os.path.join(ROOT, "src", "*.c"))):
+    for path in sorted(glob.glob(os.path.join(ROOT, "src", "*.c")) + glob.glob(os.path.join(ROOT, "host", "*.c"))):
         rel = os.path.relpath(path, ROOT)
         page, names = render(rel)
         base = os.path.basename(rel)[:-2]

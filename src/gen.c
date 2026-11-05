@@ -23,6 +23,12 @@
 #define DEEP_REG 5
 #define WORD 8
 #define ARG_REGS 5
+#define GEN_SHIFT 48        /* a pointer's generation sits above its address */
+#define GEN_MAX 32767       /* 15 bits: the top bit of a word is what makes it Undefined */
+#define HEADER 16           /* a block starts with its size and generation, then its length */
+#define MIN_BLOCK 32
+#define MIN_CLASS 5         /* MIN_BLOCK is 2^5 */
+#define HEAP_STATE 512      /* one word per power of two, whose first words are free: word 0 is the bump pointer */
 
 enum { V_VALUE, V_BORROW };
 
@@ -35,7 +41,6 @@ typedef struct {
 } Local;
 
 typedef struct {
-    const char *file;
     Node *program;
     char *out;
     size_t out_len;
@@ -57,8 +62,14 @@ typedef struct {
     Type *return_type;
     int uses_copy;
     int uses_clear;
+    int uses_alloc;
+    int uses_free;
+    int uses_dead;
     int copy_label;
     int clear_label;
+    int alloc_label;
+    int free_label;
+    int dead_label;
     int64_t strings_base;
     char *strings;
     int64_t strings_len;
@@ -69,6 +80,7 @@ static void gen_expr(Gen *g, Node *n, int d, Type *want);
 static void gen_addr(Gen *g, Node *n, int d);
 static void gen_statement(Gen *g, Node *n);
 static void gen_block(Gen *g, const Node *block);
+static void gen_dead(Gen *g, int reg);
 static int64_t size_of(Gen *g, const Node *at, const Type *t);
 
 static Type WORD_I64 = {TY_I64, NULL, 0, NULL};
@@ -89,7 +101,8 @@ static Type WORD_I64 = {TY_I64, NULL, 0, NULL};
  */
 static void fail(const Gen *g, const Node *n, const char *message)
 {
-    mf_error(g->file, n->line, n->col, message, NULL);
+    (void)g;
+    mf_error(n->file, n->line, n->col, message, NULL);
 }
 
 /* out_text
@@ -1076,9 +1089,29 @@ static void gen_compare(Gen *g, const char *op, const Type *t, int rd, int a, in
     }
 }
 
+/* strip_generation
+ *
+ *   static void strip_generation(Gen *g, int reg);
+ *
+ * Turns a pointer into an address, by clearing the generation above it. A pointer used without this is out of bounds, so forgetting it traps.
+ *
+ * Parameters
+ *   g   - the generator
+ *   reg - the register
+ *
+ * Return value
+ *   None. r12 is clobbered.
+ */
+static void strip_generation(Gen *g, int reg)
+{
+    li(g, 12, 64 - GEN_SHIFT);
+    op3(g, "shl", reg, reg, 12);
+    op3(g, "shr", reg, reg, 12);
+}
+
 /* gen_len
  *
- *   static void gen_len(Gen *g, const Node *base, int d);
+ *   static void gen_len(Gen *g, Node *base, int d);
  *
  * Works out an array's length.
  *
@@ -1093,7 +1126,7 @@ static void gen_compare(Gen *g, const char *op, const Type *t, int rd, int a, in
  * Errors
  *   A compile error if the length cannot be found.
  */
-static void gen_len(Gen *g, const Node *base, int d)
+static void gen_len(Gen *g, Node *base, int d)
 {
     const Type *t = base->type;
     if (t->kind == TY_PTR) {
@@ -1110,7 +1143,14 @@ static void gen_len(Gen *g, const Node *base, int d)
             return;
         }
     }
-    fail(g, base, "code generation does not know this array's length yet");
+    if (base->type->kind == TY_PTR || base->kind == N_DEREF) {
+        /* Only alloc gives a pointer to an array with no fixed length, and the block holds it just before the array. */
+        gen_expr(g, base->type->kind == TY_PTR ? base : base->a, d, NULL);
+        strip_generation(g, temp(d));
+        mem(g, "load64", temp(d), temp(d), -WORD);
+        return;
+    }
+    fail(g, base, "code generation does not know this array's length");
 }
 
 /* gen_addr
@@ -1156,6 +1196,7 @@ static void gen_addr(Gen *g, Node *n, int d)
         int idx;
         if (array->kind == TY_PTR) {
             gen_expr(g, n->a, d, NULL);
+            strip_generation(g, r);
             array = array->elem;
         } else {
             gen_addr(g, n->a, d);
@@ -1175,6 +1216,7 @@ static void gen_addr(Gen *g, Node *n, int d)
         const Type *t = n->a->type;
         if (t->kind == TY_PTR) {
             gen_expr(g, n->a, d, NULL);
+            strip_generation(g, r);
             t = t->elem;
         } else {
             gen_addr(g, n->a, d);
@@ -1190,6 +1232,7 @@ static void gen_addr(Gen *g, Node *n, int d)
     }
     case N_DEREF:
         gen_expr(g, n->a, d, NULL);
+        strip_generation(g, r);
         return;
     case N_CALL:
         gen_expr(g, n, d, NULL);
@@ -1337,9 +1380,6 @@ static void gen_host_call(Gen *g, const Node *n, const Node *def, const int64_t 
  *
  * Return value
  *   None.
- *
- * Errors
- *   A compile error for alloc and free, which are not built yet.
  */
 static void gen_call(Gen *g, Node *n, int d)
 {
@@ -1354,7 +1394,11 @@ static void gen_call(Gen *g, Node *n, int d)
     int64_t saved[TEMPS];
     int64_t hidden = -1;
     if (strcmp(n->text, "free") == 0) {
-        fail(g, n, "free is not built yet");
+        gen_expr(g, n->a, d, NULL);
+        op2(g, "mov", 1, temp(d));
+        g->uses_free = 1;
+        jal(g, g->free_label);
+        return;
     }
     def = find_item(g, N_FUNC, n->text);
     if (def == NULL) {
@@ -1581,6 +1625,26 @@ static void gen_in(Gen *g, Node *n, int d)
     g->spill_top = g->spill_top - 1;
 }
 
+/* gen_dead
+ *
+ *   static void gen_dead(Gen *g, int reg);
+ *
+ * Tests a pointer with the runtime's check, which uses only r0 to r5, r12, r13 and r15, so temporaries survive it.
+ *
+ * Parameters
+ *   g   - the generator
+ *   reg - the register holding the pointer
+ *
+ * Return value
+ *   None. r0 is 1 if the pointer is Undefined or what it pointed at has been freed, and otherwise 0.
+ */
+static void gen_dead(Gen *g, int reg)
+{
+    op2(g, "mov", 1, reg);
+    g->uses_dead = 1;
+    jal(g, g->dead_label);
+}
+
 /* gen_binary
  *
  *   static void gen_binary(Gen *g, Node *n, int d);
@@ -1648,9 +1712,6 @@ static void gen_binary(Gen *g, Node *n, int d)
  *
  * Return value
  *   None.
- *
- * Errors
- *   A compile error for alloc, which is not built yet.
  */
 static void gen_expr(Gen *g, Node *n, int d, Type *want)
 {
@@ -1733,6 +1794,11 @@ static void gen_expr(Gen *g, Node *n, int d, Type *want)
         return;
     case N_IS_UNDEFINED:
         gen_expr(g, n->a, d, NULL);
+        if (n->a->type->kind == TY_PTR) {
+            gen_dead(g, r);
+            op2(g, "mov", r, 0);
+            return;
+        }
         undefined_word(g, 13);
         op3(g, "eq", r, r, 13);
         return;
@@ -1740,7 +1806,12 @@ static void gen_expr(Gen *g, Node *n, int d, Type *want)
         gen_in(g, n, d);
         return;
     case N_ALLOC:
-        fail(g, n, "alloc is not built yet");
+        gen_expr(g, n->b, d, &WORD_I64);
+        op2(g, "mov", 1, r);
+        li(g, 2, size_of(g, n, n->type->elem->elem));
+        g->uses_alloc = 1;
+        jal(g, g->alloc_label);
+        op2(g, "mov", r, 0);
         return;
     default:
         fail(g, n, "this expression cannot be generated");
@@ -1768,7 +1839,8 @@ static void gen_leave(Gen *g)
  *
  *   static void gen_value_handled(Gen *g, Node *stmt, Type *want);
  *
- * Works out the value of a declaration or an assignment into temp(0), then takes its else block, or its skip, if it is Undefined.
+ * Works out the value of a declaration or an assignment into temp(0), then takes its else block, or its skip, if it is Undefined. For a pointer that
+ * includes being dead, as what follows treats it as proved.
  *
  * Parameters
  *   g    - the generator
@@ -1783,9 +1855,17 @@ static void gen_value_handled(Gen *g, Node *stmt, Type *want)
     gen_expr(g, stmt->b, 0, want);
     if (stmt->c != NULL || stmt->flag) {
         int fine = new_label(g);
-        undefined_word(g, 13);
-        op3(g, "sub", 13, temp(0), 13);
-        branch(g, 13, fine);
+        if (want->kind == TY_PTR) {
+            int handle = new_label(g);
+            gen_dead(g, temp(0));
+            branch(g, 0, handle);
+            jump(g, fine);
+            place(g, handle);
+        } else {
+            undefined_word(g, 13);
+            op3(g, "sub", 13, temp(0), 13);
+            branch(g, 13, fine);
+        }
         if (stmt->c != NULL) {
             gen_block(g, stmt->c);
         } else {
@@ -1857,7 +1937,7 @@ static void gen_var(Gen *g, Node *n)
  *
  *   static void gen_assign(Gen *g, Node *n);
  *
- * Writes an assignment. The value is worked out before where it goes.
+ * Writes an assignment. Where it goes is worked out first, as the checker proved it before seeing the value, and a call in the value could change an index.
  *
  * Parameters
  *   g - the generator
@@ -1876,15 +1956,16 @@ static void gen_assign(Gen *g, Node *n)
         call_clear(g, temp(0), size_of(g, n, t));
         return;
     }
-    gen_value_handled(g, n, t);
     if (l != NULL && l->kind == V_VALUE && !is_big(t)) {
+        gen_value_handled(g, n, t);
         store_typed(g, temp(0), 14, frame_off(g, l), t);
         return;
     }
+    gen_addr(g, n->a, 0);
     slot = take_spill(g);
     mem(g, "store64", temp(0), 14, slot);
-    gen_addr(g, n->a, 1);
-    mem(g, "load64", temp(0), 14, slot);
+    gen_value_handled(g, n, t);
+    mem(g, "load64", temp(1), 14, slot);
     g->spill_top = g->spill_top - 1;
     if (is_big(t)) {
         call_copy(g, temp(1), temp(0), size_of(g, n, t));
@@ -2233,11 +2314,13 @@ static void gen_function(Gen *g, Node *f)
     gen_function_pass(g, f, first_label);
 }
 
-/* gen_runtime
+/* gen_rt_dead
  *
- *   static void gen_runtime(Gen *g);
+ *   static void gen_rt_dead(Gen *g);
  *
- * Writes the two byte loops, copying and clearing, if anything uses them. They touch only r0 to r5.
+ * Writes the test of a pointer, taking it in r1 and answering in r0. A word of zero is what a cleared pointer holds, and counts as Undefined. A generation
+ * of zero is a pointer to a global, which never dies. Otherwise it is dead unless its generation is the one in its block's header, which can always be
+ * read, as a block is never split, merged or given back.
  *
  * Parameters
  *   g - the generator
@@ -2245,9 +2328,251 @@ static void gen_function(Gen *g, Node *f)
  * Return value
  *   None.
  */
-static void gen_runtime(Gen *g)
+static void gen_rt_dead(Gen *g)
+{
+    int not_zero = new_label(g);
+    int has_gen = new_label(g);
+    int done = new_label(g);
+    place(g, g->dead_label);
+    li(g, 0, 1);
+    branch(g, 1, not_zero);
+    jump(g, done);
+    place(g, not_zero);
+    li(g, 2, GEN_SHIFT);
+    op3(g, "shr", 3, 1, 2);
+    branch(g, 3, has_gen);
+    li(g, 0, 0);
+    jump(g, done);
+    place(g, has_gen);
+    li(g, 4, 0);
+    op3(g, "slt", 0, 1, 4);
+    branch(g, 0, done);
+    li(g, 4, 64 - GEN_SHIFT);
+    op3(g, "shl", 2, 1, 4);
+    op3(g, "shr", 2, 2, 4);
+    mem(g, "load64", 2, 2, -HEADER);
+    li(g, 4, GEN_MAX);
+    op3(g, "and", 2, 2, 4);
+    op3(g, "eq", 0, 2, 3);
+    li(g, 4, 1);
+    op3(g, "xor", 0, 0, 4);
+    place(g, done);
+    out_text(g, "    jr r15\n");
+}
+
+/* gen_rt_class
+ *
+ *   static void gen_rt_class(Gen *g, int size, int cls, int block, int scratch, int one, int64_t state);
+ *
+ * Writes the search for the power of two that holds a size, then leaves the address of that class's free list head. It ends, at most, 58 doublings on.
+ *
+ * Parameters
+ *   g       - the generator
+ *   size    - the register holding the size wanted, unchanged
+ *   cls     - a register, which receives the address of the head
+ *   block   - a register, which receives the block's size
+ *   scratch - a register to use
+ *   one     - a register to use
+ *   state   - the address of the allocator's state
+ *
+ * Return value
+ *   None. r12 and r13 are clobbered.
+ */
+static void gen_rt_class(Gen *g, int size, int cls, int block, int scratch, int one, int64_t state)
+{
+    int top = new_label(g);
+    int grow = new_label(g);
+    int found = new_label(g);
+    li(g, block, MIN_BLOCK);
+    li(g, cls, MIN_CLASS);
+    li(g, one, 1);
+    place(g, top);
+    op3(g, "ltu", scratch, block, size);
+    branch(g, scratch, grow);
+    jump(g, found);
+    place(g, grow);
+    op3(g, "shl", block, block, one);
+    op3(g, "add", cls, cls, one);
+    jump(g, top);
+    place(g, found);
+    li(g, one, WORD);
+    op3(g, "mul", cls, cls, one);
+    load_const(g, one, (uint64_t)state);
+    op3(g, "add", cls, cls, one);
+}
+
+/* gen_rt_alloc
+ *
+ *   static void gen_rt_alloc(Gen *g, int64_t state, int64_t heap_size);
+ *
+ * Writes alloc, taking a count in r1 and an element's size in r2, and answering in r0. Blocks come in powers of two, each with a free list, so it takes the
+ * same few steps every time, and a block keeps its place and its size forever, which is what makes a generation in its header trustworthy. A new block comes
+ * from the top of the heap, which is still zero, and a used one is cleared here.
+ *
+ * Parameters
+ *   g         - the generator
+ *   state     - the address of the allocator's state
+ *   heap_size - the bytes the heap has
+ *
+ * Return value
+ *   None.
+ */
+static void gen_rt_alloc(Gen *g, int64_t state, int64_t heap_size)
+{
+    int bad = new_label(g);
+    int reuse = new_label(g);
+    int done = new_label(g);
+    int wipe = new_label(g);
+    int wiped = new_label(g);
+    int more = new_label(g);
+    place(g, g->alloc_label);
+    /* A negative count, and a size that overflowed to Undefined, are both a negative word. */
+    li(g, 0, 0);
+    op3(g, "slt", 3, 1, 0);
+    branch(g, 3, bad);
+    op3(g, "cmul", 3, 1, 2);
+    li(g, 0, HEADER);
+    op3(g, "cadd", 3, 3, 0);
+    li(g, 0, 0);
+    op3(g, "slt", 0, 3, 0);
+    branch(g, 0, bad);
+    load_const(g, 0, (uint64_t)heap_size);
+    op3(g, "ltu", 0, 0, 3);
+    branch(g, 0, bad);
+    gen_rt_class(g, 3, 4, 5, 2, 0, state);
+    mem(g, "load64", 0, 4, 0);
+    branch(g, 0, reuse);
+    load_const(g, 4, (uint64_t)state);
+    mem(g, "load64", 0, 4, 0);
+    op3(g, "add", 3, 0, 5);
+    load_const(g, 2, (uint64_t)(state + HEAP_STATE + heap_size));
+    op3(g, "ltu", 2, 2, 3);
+    branch(g, 2, bad);
+    mem(g, "store64", 3, 4, 0);
+    li(g, 2, 16);
+    op3(g, "shl", 3, 5, 2);
+    li(g, 2, 1);
+    op3(g, "or", 3, 3, 2);
+    mem(g, "store64", 3, 0, 0);
+    li(g, 3, 1);
+    jump(g, done);
+    place(g, reuse);
+    mem(g, "load64", 3, 0, HEADER);
+    mem(g, "store64", 3, 4, 0);
+    li(g, 3, HEADER);
+    op3(g, "add", 3, 0, 3);
+    op3(g, "add", 4, 0, 5);
+    li(g, 2, WORD);
+    place(g, wipe);
+    op3(g, "sub", 5, 4, 3);
+    branch(g, 5, more);
+    jump(g, wiped);
+    place(g, more);
+    li(g, 5, 0);
+    mem(g, "store64", 5, 3, 0);
+    op3(g, "add", 3, 3, 2);
+    jump(g, wipe);
+    place(g, wiped);
+    mem(g, "load64", 3, 0, 0);
+    li(g, 2, GEN_MAX);
+    op3(g, "and", 3, 3, 2);
+    place(g, done);
+    mem(g, "store64", 1, 0, WORD);
+    li(g, 2, GEN_SHIFT);
+    op3(g, "shl", 3, 3, 2);
+    li(g, 2, HEADER);
+    op3(g, "add", 0, 0, 2);
+    op3(g, "or", 0, 0, 3);
+    out_text(g, "    jr r15\n");
+    place(g, bad);
+    undefined_word(g, 0);
+    out_text(g, "    jr r15\n");
+}
+
+/* gen_rt_free
+ *
+ *   static void gen_rt_free(Gen *g, int64_t state);
+ *
+ * Writes free, taking a pointer in r1. Raising the generation is what kills every copy of the pointer. A block whose generation has reached the top is never
+ * used again, and its generation becomes 0, which no pointer to a block has, rather than wrapping round to one an old pointer could have. A pointer already
+ * dead cannot arrive here in a checked program, and if one did, using it unstripped traps.
+ *
+ * Parameters
+ *   g     - the generator
+ *   state - the address of the allocator's state
+ *
+ * Return value
+ *   None.
+ */
+static void gen_rt_free(Gen *g, int64_t state)
+{
+    int alive = new_label(g);
+    int retire = new_label(g);
+    place(g, g->free_label);
+    li(g, 2, GEN_SHIFT);
+    op3(g, "shr", 3, 1, 2);
+    li(g, 2, 64 - GEN_SHIFT);
+    op3(g, "shl", 4, 1, 2);
+    op3(g, "shr", 4, 4, 2);
+    li(g, 2, HEADER);
+    op3(g, "sub", 4, 4, 2);
+    mem(g, "load64", 5, 4, 0);
+    li(g, 2, GEN_MAX);
+    op3(g, "and", 0, 5, 2);
+    op3(g, "sub", 0, 0, 3);
+    {
+        int same = new_label(g);
+        branch(g, 0, same);
+        jump(g, alive);
+        place(g, same);
+        mem(g, "load8", 0, 1, 0);
+        out_text(g, "    jr r15\n");
+    }
+    place(g, alive);
+    op3(g, "eq", 0, 3, 2);
+    branch(g, 0, retire);
+    li(g, 2, 1);
+    op3(g, "add", 5, 5, 2);
+    mem(g, "store64", 5, 4, 0);
+    li(g, 2, 16);
+    op3(g, "shr", 5, 5, 2);
+    gen_rt_class(g, 5, 3, 2, 1, 0, state);
+    mem(g, "load64", 2, 3, 0);
+    mem(g, "store64", 2, 4, HEADER);
+    mem(g, "store64", 4, 3, 0);
+    out_text(g, "    jr r15\n");
+    place(g, retire);
+    op3(g, "xor", 5, 5, 2);
+    mem(g, "store64", 5, 4, 0);
+    out_text(g, "    jr r15\n");
+}
+
+/* gen_runtime
+ *
+ *   static void gen_runtime(Gen *g, int64_t state, int64_t heap_size);
+ *
+ * Writes what the generated code calls, if anything does: the two byte loops, and the allocator.
+ *
+ * Parameters
+ *   g         - the generator
+ *   state     - the address of the allocator's state
+ *   heap_size - the bytes the heap has
+ *
+ * Return value
+ *   None.
+ */
+static void gen_runtime(Gen *g, int64_t state, int64_t heap_size)
 {
     int inner;
+    if (g->uses_dead) {
+        gen_rt_dead(g);
+    }
+    if (g->uses_alloc) {
+        gen_rt_alloc(g, state, heap_size);
+    }
+    if (g->uses_free) {
+        gen_rt_free(g, state);
+    }
     if (g->uses_copy) {
         inner = new_label(g);
         place(g, g->copy_label);
@@ -2279,7 +2604,7 @@ static void gen_runtime(Gen *g)
 
 /* gen_startup
  *
- *   static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack);
+ *   static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack, int64_t state);
  *
  * Writes the start of the program, which sets up the stack, stores the strings and the globals' initial values, and calls main. The machine's data
  * section loads at address 0, where the stack is, so these are stored rather than loaded. Strings go four bytes at a time, so a last partial chunk
@@ -2290,11 +2615,12 @@ static void gen_runtime(Gen *g)
  *   to         - the output
  *   main_index - main's number
  *   stack      - the stack's size
+ *   state      - the address of the allocator's state, whose first word is where the heap continues
  *
  * Return value
  *   None.
  */
-static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack)
+static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack, int64_t state)
 {
     const Node *n;
     int64_t i;
@@ -2317,6 +2643,11 @@ static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack)
             mem(g, "store32", 7, 6, 0);
         }
     }
+    if (g->uses_alloc) {
+        load_const(g, 6, (uint64_t)state);
+        load_const(g, 7, (uint64_t)(state + HEAP_STATE));
+        mem(g, "store64", 7, 6, 0);
+    }
     for (n = g->program->a; n != NULL; n = n->next) {
         if (n->kind == N_GVAR && n->b != NULL) {
             load_const(g, 6, n->value);
@@ -2334,15 +2665,16 @@ static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack)
 
 /* generate_program
  *
- *   void generate_program(const char *file, Node *program, FILE *to, int64_t stack);
+ *   void generate_program(const char *file, Node *program, FILE *to, int64_t stack, int64_t heap);
  *
  * Writes a checked program as nanoFahr assembly.
  *
  * Parameters
- *   file    - the source file's name, for errors
+ *   file    - the first source file's name, for a comment in the output
  *   program - the N_PROGRAM, which check_program has accepted
  *   to      - the output
  *   stack   - the stack's size in bytes
+ *   heap    - the heap's size in bytes, which only a program using alloc takes up
  *
  * Return value
  *   None.
@@ -2350,17 +2682,18 @@ static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack)
  * Errors
  *   A compile error for what cannot be generated yet, or memory too large to address.
  */
-void generate_program(const char *file, Node *program, FILE *to, int64_t stack)
+void generate_program(const char *file, Node *program, FILE *to, int64_t stack, int64_t heap)
 {
     static Gen g;
     Node *n;
     int64_t at = stack;
     int64_t index = 0;
     int64_t main_index = 0;
+    int64_t state;
+    int64_t mem_size;
     char *body;
     size_t body_len;
     memset(&g, 0, sizeof g);
-    g.file = file;
     g.program = program;
     g.io = 65536;
     for (n = program->a; n != NULL; n = n->next) {
@@ -2383,19 +2716,31 @@ void generate_program(const char *file, Node *program, FILE *to, int64_t stack)
     g.strings_base = at;
     g.copy_label = new_label(&g);
     g.clear_label = new_label(&g);
+    g.alloc_label = new_label(&g);
+    g.free_label = new_label(&g);
+    g.dead_label = new_label(&g);
     for (n = program->a; n != NULL; n = n->next) {
         if (n->kind == N_FUNC) {
             gen_function(&g, n);
         }
     }
-    gen_runtime(&g);
+    /* After the strings, which are only all known now, and four bytes past them: see gen_startup. */
+    state = (at + g.strings_len + 4 + WORD - 1) / WORD * WORD;
+    if (!g.uses_alloc && !g.uses_free) {
+        heap = 0;
+    }
+    mem_size = g.uses_alloc || g.uses_free ? state + HEAP_STATE + heap : at + g.strings_len + 4;
+    if (mem_size > 4611686018427387904LL) {
+        fail(&g, program, "the heap is too large");
+    }
+    gen_runtime(&g, state, heap);
     body = g.out;
     body_len = g.out_len;
     g.out = NULL;
     g.out_len = 0;
     g.out_cap = 0;
-    fprintf(to, "; Compiled by mfc from %s.\n.mem %lld\n.io %lld\n.code\n", file, (long long)(at + g.strings_len + 4), (long long)g.io);
-    gen_startup(&g, to, main_index, stack);
+    fprintf(to, "; Compiled by mfc from %s.\n.mem %lld\n.io %lld\n.code\n", file, (long long)mem_size, (long long)g.io);
+    gen_startup(&g, to, main_index, stack, state);
     if (body_len != 0) {
         fwrite(body, 1, body_len, to);
     }

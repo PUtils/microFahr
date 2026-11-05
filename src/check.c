@@ -39,7 +39,6 @@ typedef struct {
 } Value;
 
 typedef struct {
-    const char *file;
     Node *program;
     Var vars[MAX_VARS];
     int var_count;
@@ -86,7 +85,8 @@ static Type TYPE_STRING = {TY_STRING, NULL, 0, NULL};
  */
 static void err(const Checker *c, const Node *n, const char *message, const char *detail)
 {
-    mf_error(c->file, n->line, n->col, message, detail);
+    (void)c;
+    mf_error(n->file, n->line, n->col, message, detail);
 }
 
 /* is_signed
@@ -230,7 +230,7 @@ static const char *type_name(const Type *t)
         }
         return s;
     case TY_PTR:
-        snprintf(s, 256, "ptr<%s>", type_name(t->elem));
+        snprintf(s, 256, "%s *", type_name(t->elem));
         return s;
     }
     snprintf(s, 256, "%s", base);
@@ -724,11 +724,115 @@ static const char *root_name(const Node *n)
     return n->kind == N_NAME ? n->text : NULL;
 }
 
+/* calls_free
+ *
+ *   static int calls_free(const Checker *c, const Node *n);
+ *
+ * Tests whether code calls free, or a function already known to be able to. Every file is compiled together and there are no function pointers, so this sees
+ * every call there is.
+ *
+ * Parameters
+ *   c - the checker
+ *   n - the code, and everything after it in its list if n is in one
+ *
+ * Return value
+ *   1 if it could free something, otherwise 0.
+ */
+static int calls_free(const Checker *c, const Node *n)
+{
+    for (; n != NULL; n = n->next) {
+        if (n->kind == N_CALL) {
+            const Node *def = find_item(c, N_FUNC, n->text);
+            if (strcmp(n->text, "free") == 0 || (def != NULL && def->may_free)) {
+                return 1;
+            }
+        }
+        if (calls_free(c, n->a) || calls_free(c, n->b) || calls_free(c, n->c) || calls_free(c, n->d)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* expr_may_free
+ *
+ *   static int expr_may_free(const Checker *c, const Node *n);
+ *
+ * Tests whether working out one expression could free something, leaving out whatever follows it in a list.
+ *
+ * Parameters
+ *   c - the checker
+ *   n - the expression
+ *
+ * Return value
+ *   1 if it could, otherwise 0.
+ */
+static int expr_may_free(const Checker *c, const Node *n)
+{
+    if (n->kind == N_CALL) {
+        const Node *def = find_item(c, N_FUNC, n->text);
+        if (strcmp(n->text, "free") == 0 || (def != NULL && def->may_free)) {
+            return 1;
+        }
+    }
+    return calls_free(c, n->a) || calls_free(c, n->b) || calls_free(c, n->c) || calls_free(c, n->d);
+}
+
+/* find_freeing_functions
+ *
+ *   static void find_freeing_functions(const Checker *c);
+ *
+ * Marks every function that could free something, directly or through what it calls, repeating until nothing changes, which is what handles recursion.
+ *
+ * Parameters
+ *   c - the checker
+ *
+ * Return value
+ *   None.
+ */
+static void find_freeing_functions(const Checker *c)
+{
+    int changed = 1;
+    while (changed) {
+        Node *f;
+        changed = 0;
+        for (f = c->program->a; f != NULL; f = f->next) {
+            if (f->kind == N_FUNC && !f->may_free && calls_free(c, f->c)) {
+                f->may_free = 1;
+                changed = 1;
+            }
+        }
+    }
+}
+
+/* through_pointer
+ *
+ *   static int through_pointer(const Node *n);
+ *
+ * Tests whether a place in memory is reached by following a pointer, so that freeing could take it away. Its parts have to be checked already.
+ *
+ * Parameters
+ *   n - the expression
+ *
+ * Return value
+ *   1 if it is, otherwise 0.
+ */
+static int through_pointer(const Node *n)
+{
+    for (; n->kind == N_INDEX || n->kind == N_MEMBER || n->kind == N_DEREF; n = n->a) {
+        if (n->kind == N_DEREF || n->a->type->kind == TY_PTR) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* after_call
  *
  *   static void after_call(Checker *c);
  *
- * Drops what any call could change: a global could be written, and a pointer could be freed.
+ * Drops what any call could change: a global could be written, and a pointer could be freed. So an index proved below the length of a global's array or
+ * of what a pointer points at no longer is, as it could be a different, shorter one now, even though the index itself did not change.
  *
  * Parameters
  *   c - the checker
@@ -742,6 +846,12 @@ static void after_call(Checker *c)
     for (i = 0; i < c->var_count; i = i + 1) {
         if (c->vars[i].is_global || c->vars[i].type->kind == TY_PTR) {
             forget_var(&c->vars[i]);
+        }
+        if (c->vars[i].below != NULL) {
+            const Var *array = find_var(c, c->vars[i].below);
+            if (array == NULL || array->is_global || array->type->kind == TY_PTR) {
+                c->vars[i].below = NULL;
+            }
         }
     }
 }
@@ -1087,6 +1197,9 @@ static void check_call(Checker *c, Node *n, Value *out)
             err(c, n->a, "free takes a pointer, not", type_name(p.type));
         }
         require_proved(c, n->a, &p, "by free");
+        if (p.type->elem->kind != TY_ARRAY || p.type->elem->len >= 0) {
+            err(c, n->a, "free takes what alloc gave, a T[] *, and this could only point at a global", type_name(p.type));
+        }
         value_of_type(out, &T_VOID, 1);
         n->type = &T_VOID;
         v = n->a->kind == N_NAME ? find_var(c, n->a->text) : NULL;
@@ -1154,6 +1267,23 @@ static void check_call(Checker *c, Node *n, Value *out)
     if (param != NULL) {
         err(c, n, "too few arguments to", n->text);
     }
+    /* What a pointer points at cannot be freed while the call is using it, or before the call starts. */
+    param = def->b;
+    for (arg = n->a; arg != NULL; arg = arg->next) {
+        if ((param->flag != PASS_VALUE || param->type->kind == TY_ARRAY || param->type->kind == TY_STRUCT)
+            && arg->kind != N_STRING && through_pointer(arg)) {
+            const Node *other;
+            if (param->flag != PASS_VALUE && !is_host && def->may_free) {
+                err(c, arg, "this borrows what a pointer points at, and this function could free it: pass the pointer instead, and test it inside", n->text);
+            }
+            for (other = n->a; other != NULL; other = other->next) {
+                if (other != arg && expr_may_free(c, other)) {
+                    err(c, other, "working this out could free what another argument points at: do it first, on its own line", NULL);
+                }
+            }
+        }
+        param = param->next;
+    }
     value_of_type(out, def->a->type, 0);
     n->type = def->a->type;
     after_call(c);
@@ -1193,6 +1323,9 @@ static void check_index(Checker *c, Node *n, Value *out)
         err(c, n->a, "only an array can be indexed, not", type_name(array));
     }
     check_expr(c, n->b, &idx);
+    if (through_pointer(n) && expr_may_free(c, n->b)) {
+        err(c, n->b, "working out this index could free what the pointer points at: do it first, on its own line", NULL);
+    }
     if (idx.type->kind != TY_LITERAL && !is_integer(idx.type)) {
         err(c, n->b, "an index has to be an integer, not", type_name(idx.type));
     }
@@ -1632,6 +1765,14 @@ static void check_expr(Checker *c, Node *n, Value *out)
             err(c, n->a, "only a global's address can be taken, as a local's would outlive it: use read or edit, not", root != NULL ? root : "this");
         }
         check_expr(c, n->a, &v);
+        {
+            const Node *w;
+            for (w = n->a; w->kind == N_INDEX || w->kind == N_MEMBER; w = w->a) {
+                if (w->a->type->kind == TY_PTR) {
+                    err(c, w, "only a global's own address can be taken, and this is through a pointer, whose target could be freed", NULL);
+                }
+            }
+        }
         out->type = new_type(TY_PTR, v.type, 0, NULL);
         out->proved = 1;
         n->type = out->type;
@@ -1832,6 +1973,9 @@ static void check_assign(Checker *c, Node *n)
     }
     if (owner != NULL && owner->read_only) {
         err(c, n->a, "this is read-only here", root);
+    }
+    if (through_pointer(n->a) && expr_may_free(c, n->b)) {
+        err(c, n->b, "working out this value could free what the pointer points at: do it first, on its own line", NULL);
     }
     check_handled_value(c, n, &v, target.type);
     if (n->a->kind == N_NAME && owner != NULL) {
@@ -2379,12 +2523,11 @@ static void declare_items(Checker *c)
 
 /* check_program
  *
- *   void check_program(const char *file, Node *program);
+ *   void check_program(Node *program);
  *
  * Checks a whole program, and records every expression's type in the tree, for code generation.
  *
  * Parameters
- *   file    - the file's name, for error messages
  *   program - the N_PROGRAM from parse_program
  *
  * Return value
@@ -2394,18 +2537,18 @@ static void declare_items(Checker *c)
  *   A compile error for anything invalid, and for a program with no i64 main() taking no arguments.
  *
  * Example
- *   Node *tree = parse_program(path, &tokens);
- *   check_program(path, tree);
+ *   Node *tree = parse_program(&tokens);
+ *   check_program(tree);
  */
-void check_program(const char *file, Node *program)
+void check_program(Node *program)
 {
     static Checker c;
     Node *n;
     Node *main_fn;
-    c.file = file;
     c.program = program;
     c.var_count = 0;
     declare_items(&c);
+    find_freeing_functions(&c);
     main_fn = find_item(&c, N_FUNC, "main");
     if (main_fn == NULL) {
         err(&c, program, "a program needs a main function, i64 main()", NULL);

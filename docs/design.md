@@ -1,6 +1,6 @@
 # MicroFahr
 
-**Status: a sketch, for discussion. Nothing is built.** Two programs were written first, and the language was
+**Status: the compiler runs real programs, but it is tested, not proved.** Two programs were written first, and the language was
 worked out from what they asked for: [Life](../examples/life.fahr) and [the fire](../examples/fire.fahr). Life was
 also [compiled by hand](../examples/life.nfahr), run on nanoFahr, and matched an independent simulation: all four
 generations, exit code 5.
@@ -108,7 +108,7 @@ low bits. To a signed type it gives `Undefined` if the value does not fit.
 
 **Words, not symbols, for `and`, `or` and `not`,** and conditions must be `bool`, so `if (n)` is an error.
 
-## Proposed: manual allocation
+## Manual allocation
 
 ```
 u8[] * buffer = alloc<u8>(1024) else { ret 1; };
@@ -118,12 +118,17 @@ if (i in 0..buffer.len) {
 free(buffer);
 ```
 
-`alloc<T>(count)` gives a `T[] *`, or `Undefined` if it fails, so there is no null. An array pointer knows its length. The allocator is ordinary MicroFahr, a
-free list in the program's own memory, at about 22 instructions per allocate and free by [the count](https://github.com/PUtils/nanoFahr/blob/main/docs/design/what-fahr-needs.md).
+`alloc<T>(count)` gives a `T[] *`, or `Undefined` if it fails, so there is no null. An array pointer knows its length. The allocator is code the compiler adds, not
+MicroFahr, which has no way to name a raw address. It runs inside the sandbox like everything else.
+
+**Blocks.** Power-of-two sizes, each with a free list, on top of a bump pointer. A block is 16 bytes of header (size, generation, length) and never moves, splits or merges,
+which is what makes the header trustworthy: a stale pointer's header is still a real header. The cost is that up to half a block is wasted, and freed room only serves its own size.
 There is no pointer arithmetic, and no casting to or from integers. Pointers are spelled as in C, with `*` and `&`, and `ptr` and `adr` mean the same. `&` only takes a global's address, as a local's could outlive it.
 
-**A dead pointer.** Fahr's design says using one gives `Undefined`, using a generation number in the pointer and the allocation. But a `u8` has no `Undefined` to
-give. So use the same rule as for array indexes, and make it a proof:
+**A dead pointer.** A pointer's top 16 bits hold a 15-bit generation, and `free` raises the one in the header, which kills every copy. Generation 0 is a pointer to a global, which never dies. A
+word of 0, what a cleared pointer holds, counts as `Undefined`. A block whose generation reaches the top is never used again, rather than wrapping round to a value an old pointer holds.
+
+Fahr's design says using a dead pointer gives `Undefined`. But a `u8` has no `Undefined` to give. So use the same rule as for array indexes, and make it a proof:
 
 ```
 Point * p = find_point();
@@ -132,7 +137,9 @@ p.x = 1;                            // proved alive here
 p.y = 2;
 ```
 
-The generation is compared once, at the test, which costs 6 instructions, and not on every use. Anything that could free it, a call or a `free`, ends the proof.
+**Nothing is freed while it is borrowed.** The compiler sees every call in a program, so it knows which functions could free something. One of those cannot take a borrow of what a pointer points at, as with `print(*p)`, and a call or an index in the same statement cannot free what that statement is using. So the question never reaches runtime, at no cost.
+
+The generation is compared once, at the test, and not on every use. Each use only strips the generation, three instructions. A pointer used without stripping is out of bounds, so forgetting traps. Anything that could free it, a call or a `free`, ends the proof.
 A loop over a pointer tests once, before it starts.
 
 ## Initial values
@@ -193,11 +200,12 @@ addresses, whose lifetime the compiler checks. An unsized array borrow takes two
 little else. Every local lives in memory and nothing is optimised: Life comes to 4,052 bytes against 1,020 by hand. It is a tool for finding out what is
 needed, not the final compiler.
 
+**How it will be proved.** In HOL4, built with CakeML: see [proof/README.md](../proof/README.md). A first slice is proved.
+
 **How it is tested.** `tests/gen.py` compiles and runs programs through `nfas` and `nfrun`. Life has to match the hand-compiled version, and arithmetic,
 comparisons and conversions at the edges of every type have to match a Python model written from the reference. `tests/mutation.py` plants bugs in the
 generator to show those tests notice.
 
-**Not built yet:** `alloc` and `free`, which are a compile error for now, and more than one source file.
 
 ## Input, output and UI
 
@@ -212,7 +220,7 @@ lists what it asks for, so a host can refuse it before it runs.
 | Sockets | `nopen(read u8[] address)`, `nread(handle, edit u8[] into)`, `nwrite(handle, read u8[] data)`, `nclose(handle)` | A proof of concept. They block, which is of limited use with no threads or async |
 | System | `os(edit u8[] into)`, `command(read u8[] line)`, `arg(i64 n, edit u8[] into)`, `env(read u8[] name, edit u8[] into)` | See below |
 | Time | `time()`, `sleep(i64 ms)`, `entropy(edit u8[] into)` | The only sources of different results between runs, apart from input |
-| Window | `window_open(i64 w, i64 h)`, `window_show(read u8[] rgba)`, `poll_event(edit Event e)` | `window_show` waits for the next frame |
+| Window | `window_open(i64 w, i64 h)`, `window_show(read u8[] rgba)`, `poll_event(edit Event e)` | Built, as capabilities 3, 4 and 5. `window_show` waits for the next frame |
 | Audio | `audio_play(read u8[] samples)` | Very rudimentary: one buffer of samples at one fixed format, enough for a beep. Not practical |
 
 ```
@@ -230,19 +238,34 @@ every capability is, and a host should show it plainly before allowing it. `nope
 and `max`, and memory copying. They run inside the sandbox, so a bug in them cannot escape.
 
 **A small trusted host, in this repository,** carries these out, built on raylib, which is already known from OpenDoctrines. It is
-the host that is outside the sandbox, not the program, so this is not "C functions in MicroFahr". Text and files could stay in a
-runner with no window library, so a program that only prints does not need a window.
+the host that is outside the sandbox, not the program, so this is not "C functions in MicroFahr". `host/mfrun.c` is the runner, and `host/mfwindow.c` the window.
 
 **The rudimentary UI is ordinary MicroFahr code, in a small library:** a framebuffer, filled rectangles, a built-in bitmap font,
 and a button as a rectangle plus a mouse test. The host only shows finished frames and passes on input. So a UI looks the same on
 every platform, and recorded input replays exactly.
 
 **The fire** fills its framebuffer and calls `window_show`. A frame is 256,000 bytes, and `hostio` copies it a byte at a time.
-Whether that is acceptable is **not measured**. Randomness is a small generator in the program itself, using wrapping `u64` arithmetic, so the same seed gives the same fire on
+It runs in a real window, well below 60 frames a second so far: see the measurements when they exist, rather than the budget below. Randomness is a small generator in the program itself, using wrapping `u64` arithmetic, so the same seed gives the same fire on
 every machine.
 
 **Rough budget, not measured.** The fire is about 900,000 instructions a frame, which on `nf_step` is about 12 ms, against 16.7 ms
 for 60 frames a second, before that copy.
+
+## Building a program
+
+```
+mfc life.fahr -o life       # an executable. With no -o, a.out
+./life
+mfc life.fahr -S -o l.nfahr # stop at assembly
+mfc life.fahr --nfb -o l.nfb  # stop at bytecode, for another host
+```
+
+`mfc` holds nanoFahr's assembler and a small runner, so it is one file with nothing to find at runtime. An executable is the runner, the bytecode, the bytecode's length, and a
+magic number. It starts by reading itself. The program is in the same sandbox as under any host, and the theorems are about the bytecode and the machine, so nothing about them changes.
+
+**The built-in hosts offer capabilities 1, print, 2, reading stdin, 3, `window_open`, 4, `window_show`, and 5, `poll_event`,** and these need no flag: a program that uses 3 to 5 is given the runner with a window, which
+links raylib statically and is about 860 KB, and any other is given the 36 KB runner with no graphics library in it. In that one the machine is still built with CompCert, and only the window's small host code goes through clang. A program
+using anything else is refused when it is built, not when it runs. Anything more dangerous than these should need the person building it to say so. Unlike `nfrun`, it has no fuel limit, since it is an ordinary program, and not someone else's code being contained.
 
 ## Linking
 
@@ -252,7 +275,7 @@ for 60 frames a second, before that copy.
 mfc main.fahr ui.fahr -o game.nfahr
 ```
 
-They share one namespace, in the order given, and `global { }` still appears once. `.ifahr`, imports and separate compilation wait for
+They share one namespace and one set of labels, in the order given, and `global { }` still appears once. Nothing can start in one file and finish in the next. `.ifahr`, imports and separate compilation wait for
 Fahr. A library is its source files.
 
 ## Division
@@ -272,5 +295,7 @@ settings are allowing unproved division, and forbidding `skip`. Its format is no
    `i256`. `cadd` covers 64 bits. Likely design: registers hold narrow values sign-extended, with `Undefined` as the 64-bit word. A checked
    operation is `cadd`, then a range test, which costs more than `i64`. In memory, each width reserves its own lowest value. Not measured.
 2. **Unsigned arithmetic wrapping silently.** Life's `n` and the fire's temperatures want it. But `u64` subtraction wrapping
-   is a classic bug, and it has no `Undefined`. Is wrapping enough, or should there be a checked option?
-3. **Does `f64` need anything?** NaN already does `Undefined`'s job, so `f64` probably keeps its own rules.
+   is a classic bug, and it has no `Undefined`. Leaning towards a checked option, which is not designed yet: an unsigned type has no value to reserve.
+3. **Measuring narrow signed types.** Next, against `i64`, on real loops.
+
+`f64` needs nothing further for now: NaN already does `Undefined`'s job.

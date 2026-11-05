@@ -22,7 +22,7 @@ BUGS = [
     ("loop body may write its counter", "if (dir == 0 || writes_var(c, n->d, name)) {", "if (dir == 0) {"),
     ("loop may step past its type", "&& ((strcmp(op, \"<=\") == 0 && limit.hi >= thi) || (strcmp(op, \">=\") == 0 && limit.lo <= tlo))) {", "&& 0) {"),
     ("u64 loop may wrap", "if (var->type->kind == TY_U64 && strcmp(op, \">=\") == 0 && limit.has_range && limit.lo <= 0) {", "if (0) {"),
-    ("read-only ignored", "if (owner != NULL && owner->read_only) {\n        err(c, n->a, \"this is read-only here\", root);\n    }\n    check_handled_value", "check_handled_value"),
+    ("read-only ignored", "if (owner != NULL && owner->read_only) {\n        err(c, n->a, \"this is read-only here\", root);\n    }\n    if (through_pointer(n->a)", "if (through_pointer(n->a)"),
     ("implicit conversions allowed", "    if (!type_equal(v->type, want)) {", "    if (0) {"),
     ("else may fall through", "if (!ends_flow(stmt->c)) {", "if (0) {"),
     ("literal not range checked", "if (v->lo < lo || v->hi > hi) {", "if (0) {"),
@@ -39,10 +39,32 @@ BUGS = [
     ("an else block counts as a value", "            memcpy(c->vars, saved, (size_t)count * sizeof(Var));\n            free(saved);\n        } else if", "            free(saved);\n        } else if"),
     ("a local's address allowed", "if (owner == NULL || !owner->is_global) {", "if (owner == NULL) {"),
     ("following an unproved pointer", "require_proved(c, n->a, &v, \"as a pointer\");\n        value_of_type(out, v.type->elem, 0);", "value_of_type(out, v.type->elem, 0);"),
+    ("an index stays below a global's length after a call", "if (array == NULL || array->is_global || array->type->kind == TY_PTR) {", "if (0) {"),
+    ("an address through a pointer allowed", "if (w->a->type->kind == TY_PTR) {", "if (0) {"),
+    ("free takes any pointer", "if (p.type->elem->kind != TY_ARRAY || p.type->elem->len >= 0) {", "if (0) {"),
+    ("a borrow goes to a function that frees", "if (param->flag != PASS_VALUE && !is_host && def->may_free) {", "if (0) {"),
+    ("what a function calls does not count as freeing", "if (f->kind == N_FUNC && !f->may_free && calls_free(c, f->c)) {", "if (0) {"),
+    ("freeing through what is called is only seen one level down", "        changed = 0;\n        for (f = c->program->a; f != NULL; f = f->next) {\n            if (f->kind == N_FUNC && !f->may_free && calls_free(c, f->c)) {\n                f->may_free = 1;\n                changed = 1;", "        changed = 0;\n        for (f = c->program->a; f != NULL; f = f->next) {\n            if (f->kind == N_FUNC && !f->may_free && calls_free(c, f->c)) {\n                f->may_free = 1;"),
+    ("another argument can free a borrow", "if (other != arg && expr_may_free(c, other)) {", "if (0) {"),
+    ("a value can free what the assignment points at", "if (through_pointer(n->a) && expr_may_free(c, n->b)) {", "if (0) {"),
+    ("an index can free what it indexes", "if (through_pointer(n) && expr_may_free(c, n->b)) {", "if (0) {"),
     ("a skip anywhere", "} else if (!can_be_undefined(c->return_type)) {", "} else if (0) {"),
 ]
 
 GEN_BUGS = [
+    ("free does not raise the generation", "    op3(g, \"add\", 5, 5, 2);\n    mem(g, \"store64\", 5, 4, 0);\n    li(g, 2, 16);", "    mem(g, \"store64\", 5, 4, 0);\n    li(g, 2, 16);"),
+    ("a used block is not cleared", "    branch(g, 5, more);\n    jump(g, wiped);\n", "    jump(g, wiped);\n"),
+    ("else does not test whether a pointer is alive", "if (want->kind == TY_PTR) {\n            int handle", "if (0) {\n            int handle"),
+    ("is ignores the generation", "    op3(g, \"eq\", 0, 2, 3);\n    li(g, 4, 1);\n    op3(g, \"xor\", 0, 0, 4);\n", "    li(g, 0, 0);\n"),
+    ("a cleared pointer is alive", "    li(g, 0, 1);\n    branch(g, 1, not_zero);\n    jump(g, done);\n", "    jump(g, not_zero);\n"),
+    ("a generation wraps instead of retiring", "    op3(g, \"eq\", 0, 3, 2);\n    branch(g, 0, retire);\n", ""),
+    ("alloc takes a negative count", "    op3(g, \"slt\", 3, 1, 0);\n    branch(g, 3, bad);\n", ""),
+    ("alloc's size overflows", "op3(g, \"cmul\", 3, 1, 2);", "op3(g, \"mul\", 3, 1, 2);"),
+    ("the heap's end is not checked", "    op3(g, \"ltu\", 2, 2, 3);\n    branch(g, 2, bad);\n", ""),
+    ("the generation is not stripped", "    li(g, 12, 64 - GEN_SHIFT);\n    op3(g, \"shl\", reg, reg, 12);\n    op3(g, \"shr\", reg, reg, 12);\n", ""),
+    ("a free list keeps a block it gave out", "    mem(g, \"store64\", 3, 4, 0);\n    li(g, 3, HEADER);", "    li(g, 3, HEADER);"),
+    ("an allocation's length is not stored", "    mem(g, \"store64\", 1, 0, WORD);\n", ""),
+    ("an assignment's value runs before its target", "    gen_addr(g, n->a, 0);\n    slot = take_spill(g);\n    mem(g, \"store64\", temp(0), 14, slot);\n    gen_value_handled(g, n, t);\n    mem(g, \"load64\", temp(1), 14, slot);\n", "    gen_value_handled(g, n, t);\n    slot = take_spill(g);\n    gen_addr(g, n->a, 1);\n"),
     ("signed add does not check", 'op == \'+\' ? "cadd"', 'op == \'+\' ? "add"'),
     ("signed subtract does not check", 'op == \'-\' ? "csub"', 'op == \'-\' ? "sub"'),
     ("signed multiply does not check", ': "cmul", a, a, b', ': "mul", a, a, b'),
@@ -60,7 +82,7 @@ GEN_BUGS = [
     ("no stack check", "    mem(g, \"load8\", 12, 14, 0);\n", ""),
     ("a struct by value is not copied", "            call_copy(g, temp(0), temp(1), size_of(g, p, p->type));\n", ""),
     ("break goes to continue", "    g->break_label = done;\n", "    g->break_label = next;\n"),
-    ("a string runs off the end of memory", "(long long)(at + g.strings_len + 4)", "(long long)(at + g.strings_len)"),
+    ("a string runs off the end of memory", "state + HEAP_STATE + heap : at + g.strings_len + 4;", "state + HEAP_STATE + heap : at + g.strings_len;"),
     ("u64 too large becomes a signed number", "            op3(g, \"slt\", 13, r, 12);\n            li(g, 12, 1);\n            op3(g, \"xor\", 13, 13, 12);\n            branch(g, 13, fits);\n", "            jump(g, fits);\n"),
     ("large u64 goes to f64 as negative", "        if (from->kind == TY_U64) {\n            /* The top bit", "        if (0) {\n            /* The top bit"),
     ("a saturated f64 is a number", "            branch(g, 13, done);\n            place(g, bad);\n", "            jump(g, done);\n            place(g, bad);\n"),
@@ -76,7 +98,7 @@ def main():
     work = os.path.join(scratch, "work")
     shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(root, work, ignore=shutil.ignore_patterns(".git", "build"))
-    env = dict(os.environ, NANOFAHR=os.environ.get("NANOFAHR", os.path.join(root, "..", "nanoFahr", "build")))
+    env = dict(os.environ, NANOFAHR=os.path.abspath(os.environ.get("NANOFAHR", os.path.join(root, "..", "nanoFahr"))))
     if subprocess.run(["make", "test"], cwd=work, env=env, capture_output=True).returncode != 0:
         print("FAIL baseline: the tests must pass first")
         return 1

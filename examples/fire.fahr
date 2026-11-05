@@ -1,12 +1,23 @@
 // The fire from rust_fire: https://github.com/vyavdoshenko/rust_fire
-// It compiles, but needs a host with a display capability to run, which does not exist yet.
+// mfc examples/fire.fahr -o fire, then ./fire. Close the window to stop.
 
 @WIDTH (320)
 @HEIGHT (200)
 @ROWS (HEIGHT / 2)
 @RANGE (64)
 
-host void show_frame(read u8[] rgba) = 2;   // capability 2
+@QUIT (1)
+
+struct Event {
+    i64 kind;
+    i64 key;
+    i64 x;
+    i64 y;
+}
+
+host i64 window_open(i64 w, i64 h) = 3;
+host void window_show(read u8[] rgba) = 4;
+host i64 poll_event(edit Event e) = 5;
 
 global {
     u64 seed = 88172645463325252;
@@ -78,12 +89,30 @@ void draw() {
 }
 
 i64 main() {
+    i64 opened = window_open(WIDTH, HEIGHT) else {
+        ret 1;
+    };
+    if (opened != 0) {
+        ret 1;
+    }
     make_palette();
-    for (i64 f = 0; f < 3600; f++) {
+    Event e = 0;
+    while (true) {
+        i64 got = poll_event(e) else {
+            ret 1;
+        };
+        if (got == 1) {
+            i64 kind = e.kind else {
+                ret 1;
+            };
+            if (kind == QUIT) {
+                ret 0;
+            }
+        }
         fill_bottom();
         spread();
         draw();
-        show_frame(frame);
+        window_show(frame);
     }
     ret 0;
 }

@@ -742,10 +742,29 @@ Writes a comparison, giving 1 or 0. Both sides are proved, so neither is Undefin
 
 - None. r12 is clobbered.
 
+## `strip_generation`
+
+```c
+static void strip_generation(Gen *g, int reg);
+```
+
+Turns a pointer into an address, by clearing the generation above it. A pointer used without this is out of bounds, so forgetting it traps.
+
+
+**Parameters**
+
+- g   - the generator
+- reg - the register
+
+
+**Return value**
+
+- None. r12 is clobbered.
+
 ## `gen_len`
 
 ```c
-static void gen_len(Gen *g, const Node *base, int d);
+static void gen_len(Gen *g, Node *base, int d);
 ```
 
 Works out an array's length.
@@ -882,11 +901,6 @@ borrow is an address, followed by the length if the parameter has no fixed one. 
 
 - None.
 
-
-**Errors**
-
-- A compile error for alloc and free, which are not built yet.
-
 ## `gen_cast`
 
 ```c
@@ -927,6 +941,25 @@ Writes value in from..to, which holds if value >= from and value < to.
 **Return value**
 
 - None.
+
+## `gen_dead`
+
+```c
+static void gen_dead(Gen *g, int reg);
+```
+
+Tests a pointer with the runtime's check, which uses only r0 to r5, r12, r13 and r15, so temporaries survive it.
+
+
+**Parameters**
+
+- g   - the generator
+- reg - the register holding the pointer
+
+
+**Return value**
+
+- None. r0 is 1 if the pointer is Undefined or what it pointed at has been freed, and otherwise 0.
 
 ## `gen_binary`
 
@@ -969,11 +1002,6 @@ Works out an expression into temp(d), leaving the temporaries below it alone. A 
 
 - None.
 
-
-**Errors**
-
-- A compile error for alloc, which is not built yet.
-
 ## `gen_leave`
 
 ```c
@@ -998,7 +1026,8 @@ Jumps to the end of the function, with the answer in r0.
 static void gen_value_handled(Gen *g, Node *stmt, Type *want);
 ```
 
-Works out the value of a declaration or an assignment into temp(0), then takes its else block, or its skip, if it is Undefined.
+Works out the value of a declaration or an assignment into temp(0), then takes its else block, or its skip, if it is Undefined. For a pointer that
+includes being dead, as what follows treats it as proved.
 
 
 **Parameters**
@@ -1056,7 +1085,7 @@ Writes a local's declaration. The value is worked out first, as it cannot see th
 static void gen_assign(Gen *g, Node *n);
 ```
 
-Writes an assignment. The value is worked out before where it goes.
+Writes an assignment. Where it goes is worked out first, as the checker proved it before seeing the value, and a call in the value could change an index.
 
 
 **Parameters**
@@ -1244,13 +1273,15 @@ Generates a function: once silently to measure its frame, then again to write it
 
 - None.
 
-## `gen_runtime`
+## `gen_rt_dead`
 
 ```c
-static void gen_runtime(Gen *g);
+static void gen_rt_dead(Gen *g);
 ```
 
-Writes the two byte loops, copying and clearing, if anything uses them. They touch only r0 to r5.
+Writes the test of a pointer, taking it in r1 and answering in r0. A word of zero is what a cleared pointer holds, and counts as Undefined. A generation
+of zero is a pointer to a global, which never dies. Otherwise it is dead unless its generation is the one in its block's header, which can always be
+read, as a block is never split, merged or given back.
 
 
 **Parameters**
@@ -1262,10 +1293,97 @@ Writes the two byte loops, copying and clearing, if anything uses them. They tou
 
 - None.
 
+## `gen_rt_class`
+
+```c
+static void gen_rt_class(Gen *g, int size, int cls, int block, int scratch, int one, int64_t state);
+```
+
+Writes the search for the power of two that holds a size, then leaves the address of that class's free list head. It ends, at most, 58 doublings on.
+
+
+**Parameters**
+
+- g       - the generator
+- size    - the register holding the size wanted, unchanged
+- cls     - a register, which receives the address of the head
+- block   - a register, which receives the block's size
+- scratch - a register to use
+- one     - a register to use
+- state   - the address of the allocator's state
+
+
+**Return value**
+
+- None. r12 and r13 are clobbered.
+
+## `gen_rt_alloc`
+
+```c
+static void gen_rt_alloc(Gen *g, int64_t state, int64_t heap_size);
+```
+
+Writes alloc, taking a count in r1 and an element's size in r2, and answering in r0. Blocks come in powers of two, each with a free list, so it takes the
+same few steps every time, and a block keeps its place and its size forever, which is what makes a generation in its header trustworthy. A new block comes
+from the top of the heap, which is still zero, and a used one is cleared here.
+
+
+**Parameters**
+
+- g         - the generator
+- state     - the address of the allocator's state
+- heap_size - the bytes the heap has
+
+
+**Return value**
+
+- None.
+
+## `gen_rt_free`
+
+```c
+static void gen_rt_free(Gen *g, int64_t state);
+```
+
+Writes free, taking a pointer in r1. Raising the generation is what kills every copy of the pointer. A block whose generation has reached the top is never
+used again, and its generation becomes 0, which no pointer to a block has, rather than wrapping round to one an old pointer could have. A pointer already
+dead cannot arrive here in a checked program, and if one did, using it unstripped traps.
+
+
+**Parameters**
+
+- g     - the generator
+- state - the address of the allocator's state
+
+
+**Return value**
+
+- None.
+
+## `gen_runtime`
+
+```c
+static void gen_runtime(Gen *g, int64_t state, int64_t heap_size);
+```
+
+Writes what the generated code calls, if anything does: the two byte loops, and the allocator.
+
+
+**Parameters**
+
+- g         - the generator
+- state     - the address of the allocator's state
+- heap_size - the bytes the heap has
+
+
+**Return value**
+
+- None.
+
 ## `gen_startup`
 
 ```c
-static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack);
+static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack, int64_t state);
 ```
 
 Writes the start of the program, which sets up the stack, stores the strings and the globals' initial values, and calls main. The machine's data
@@ -1279,6 +1397,7 @@ writes up to three zero bytes past the table, which is why memory has four bytes
 - to         - the output
 - main_index - main's number
 - stack      - the stack's size
+- state      - the address of the allocator's state, whose first word is where the heap continues
 
 
 **Return value**
@@ -1288,7 +1407,7 @@ writes up to three zero bytes past the table, which is why memory has four bytes
 ## `generate_program`
 
 ```c
-void generate_program(const char *file, Node *program, FILE *to, int64_t stack);
+void generate_program(const char *file, Node *program, FILE *to, int64_t stack, int64_t heap);
 ```
 
 Writes a checked program as nanoFahr assembly.
@@ -1296,10 +1415,11 @@ Writes a checked program as nanoFahr assembly.
 
 **Parameters**
 
-- file    - the source file's name, for errors
+- file    - the first source file's name, for a comment in the output
 - program - the N_PROGRAM, which check_program has accepted
 - to      - the output
 - stack   - the stack's size in bytes
+- heap    - the heap's size in bytes, which only a program using alloc takes up
 
 
 **Return value**

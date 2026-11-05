@@ -1,0 +1,154 @@
+.TH MFC 1 "November 2026" "MicroFahr" "User Commands"
+.SH NAME
+mfc \- the MicroFahr compiler
+.SH SYNOPSIS
+.B mfc
+.I file.fahr
+.RI [ file.fahr ...]
+.RB [ \-o
+.IR output ]
+.RB [ \-S " | " \-\-nfb ]
+.RB [ \-\-stack
+.IR bytes ]
+.RB [ \-\-heap
+.IR bytes ]
+.br
+.B mfc \-\-check
+.I file.fahr
+.RI [ file.fahr ...]
+.br
+.B mfc \-\-dump
+.I file.fahr
+.RI [ file.fahr ...]
+.SH DESCRIPTION
+.B mfc
+compiles MicroFahr source into an ordinary executable, which needs nothing else installed to run.
+The executable holds the program as nanoFahr bytecode, together with nanoFahr's machine, so the program runs inside its sandbox.
+.PP
+Every source file is named on one command line and compiled together, in the order given.
+They share one namespace and one set of labels. There are no object files and no linker.
+.PP
+A program that cannot be proved safe does not compile: an array index has to be proved in range, a divisor proved not zero, a signed value proved not Undefined before a comparison, and a pointer proved alive before use.
+.SH OPTIONS
+.TP
+.BI \-o " output"
+Names the output. Without it, the output is
+.BR a.out ,
+or
+.B a.nfahr
+with
+.BR \-S ,
+or
+.B a.nfb
+with
+.BR \-\-nfb .
+.TP
+.B \-S
+Stops at nanoFahr assembly.
+.TP
+.B \-\-nfb
+Stops at nanoFahr bytecode, for a host other than the ones built in.
+.TP
+.BI \-\-stack " bytes"
+Sets the stack's size, from 1 byte to 1 GiB. The default is 256 KiB. A program that runs out stops with a memory fault.
+.TP
+.BI \-\-heap " bytes"
+Sets the size of the heap for
+.BR alloc ,
+from 1 byte to 1 GiB. The default is 1 MiB. When it is full,
+.B alloc
+gives Undefined. A program that does not allocate does not take up this room.
+.TP
+.B \-\-check
+Checks the program, and writes nothing.
+.TP
+.B \-\-dump
+Prints the syntax tree.
+.SH CAPABILITIES
+A program can only reach the outside world through capabilities, numbered in its
+.B host
+declarations. An executable offers these, with no flag needed:
+.TP
+.B 1
+print: write bytes to standard output
+.TP
+.B 2
+scan: read bytes from standard input
+.TP
+.B 3
+window_open: open a window
+.TP
+.B 4
+window_show: show a finished frame
+.TP
+.B 5
+poll_event: take the next input event
+.PP
+A program using 3, 4 or 5 is built with the runner that has a window, which is about 860 KB. Any other is built with the one that has none, about 36 KB.
+A program asking for any other capability is refused when it is built.
+.SH EXIT STATUS
+.B mfc
+exits with:
+.TP
+.B 0
+Success.
+.TP
+.B 1
+A compile error, or the output could not be written.
+.TP
+.B 2
+Wrong arguments, or an output that would overwrite a source file.
+.PP
+A built program exits with:
+.TP
+.I n
+What
+.B main
+returned, modulo 256.
+.TP
+.B 125
+Its bytecode was refused when it started.
+.TP
+.B 126
+The sandbox stopped it, as on a stack overflow, with a message on standard error.
+.TP
+.B 2
+It could not read its own file.
+.SH EXAMPLES
+Build and run a program:
+.PP
+.RS
+.nf
+mfc examples/life.fahr \-o life
+\&./life
+.fi
+.RE
+.PP
+Build from several files:
+.PP
+.RS
+.nf
+mfc main.fahr ui.fahr \-o game
+.fi
+.RE
+.PP
+See the assembly:
+.PP
+.RS
+.nf
+mfc life.fahr \-S \-o life.nfahr
+.fi
+.RE
+.SH NOTES
+The machine the program runs on is formally verified. The compiler is not yet: it is tested, so a bug in it can make a wrong program, though not one that escapes the sandbox.
+.PP
+The language is documented in
+.B docs/reference
+in the source repository, and the compiler's functions in
+.BR docs/internals .
+.SH SEE ALSO
+nanoFahr's
+.B docs/assembly.md
+describes its assembly, and the .nfb file that
+.B \-\-nfb
+writes.

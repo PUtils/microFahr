@@ -10,7 +10,7 @@ i64 poll_event(edit Event e)
 
 ## Description
 
-Takes the next input event.
+Takes the next input event, into `struct Event { i64 kind; i64 key; i64 x; i64 y; }`, giving 1 if there was one, 0 if not, and -1 with no window open. A `kind` of 1 is the window being closed, 2 a key, in `key`, and 3 a mouse click, at `x` and `y` in the frame's pixels. It is capability 5 in the host `mfc` builds in.
 
 ## Notes
 

@@ -1,6 +1,6 @@
 # `free`
 
-*Built in. Status: Checked by the compiler; not yet runnable.*
+*Built in.*
 
 ## Synopsis
 
@@ -10,7 +10,9 @@ free(pointer);
 
 ## Description
 
-Gives memory back. The pointer has to be proved alive, and is not proved afterwards, so using it again without a test is a compile error. A label cannot take this name.
+Gives memory back. It takes what [alloc](alloc.md) gave, a `T[] *`, proved alive, and every pointer in scope stops being proved afterwards, so using one again without a test is a compile error. Every copy is dead from then on: testing it gives `Undefined`, even once the memory is in use again. A label cannot take this name.
+
+A function that could free something, directly or through what it calls, cannot be given a borrow of what a pointer points at, so memory is never freed while something borrows it. Working out an index, a value or another argument cannot free it either, while the same statement is using the pointer. Each of those is a compile error, and the way out is to do the freeing first, or to pass the pointer and test it inside.
 
 ## Example
 

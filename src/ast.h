@@ -67,9 +67,11 @@ typedef struct Node {
     NodeKind kind;
     int line;
     int col;
+    const char *file;
     const char *text;
     uint64_t value;
     int flag;
+    int may_free;       /* N_FUNC: it, or something it calls, could call free. Set by the type checker */
     struct Node *a;
     struct Node *b;
     struct Node *c;
@@ -78,9 +80,9 @@ typedef struct Node {
     Type *type;         /* set by the type checker: an expression's type, or a declaration's */
 } Node;
 
-Node *parse_program(const char *file, const TokenList *tokens);
+Node *parse_program(const TokenList *tokens);
 void dump_node(const Node *n);
-void check_program(const char *file, Node *program);
-void generate_program(const char *file, Node *program, FILE *to, int64_t stack);
+void check_program(Node *program);
+void generate_program(const char *file, Node *program, FILE *to, int64_t stack, int64_t heap);
 
 #endif

@@ -458,7 +458,8 @@ are replaced when it is defined, so a label cannot refer to itself or to a later
 void lex_source(const char *file, const char *src, TokenList *out);
 ```
 
-Turns source text into tokens. Whitespace and comments are dropped. The list always ends with T_EOF.
+Turns source text into tokens, added to what earlier calls produced, so that files named together share one stream and one set of labels.
+Whitespace and comments are dropped. Each file ends with T_EOF.
 
 
 **Parameters**

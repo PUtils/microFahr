@@ -2,7 +2,7 @@
 """Compiles programs to nanoFahr and runs them. Life has to match the version compiled by hand. Arithmetic and conversions at the edges of every type
 have to match the model below, which is written from the reference and shares nothing with the generator. A missing nanoFahr is a failure, not a skip.
 
-usage: gen.py mfc [mfc_asan]     NANOFAHR names nanoFahr's build directory, by default ../nanoFahr/build
+usage: gen.py mfc [mfc_asan]     NANOFAHR names nanoFahr's repository, by default ../nanoFahr
 """
 import glob
 import os
@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NF = os.environ.get("NANOFAHR", os.path.join(ROOT, "..", "nanoFahr", "build"))
+NF = os.path.join(os.environ.get("NANOFAHR", os.path.join(ROOT, "..", "nanoFahr")), "build")
 PASSED = 77
 
 SIGNED = {"i8": 8, "i16": 16, "i32": 32, "i64": 64}
@@ -268,6 +268,8 @@ PROGRAMS = [
     ("pointers", "struct P { i64 x; }\nglobal { i64 g; P s; u8[4] a; }\nvoid f(i64 *p) { if (p is Undefined) { ret; } *p = 3; }\n"
      "i64 main() { i64 *p = &g; f(p); i64 ptr q = adr g; i64 v = ptr q; P *r = &s; r.x = 4; P *r2 = &s; (*r2).x = (*r2).x + 1; u8 *b = &a[2]; *b = 6; i64 w = s.x; if (v is Undefined) { ret 1; } if (w is Undefined) { ret 1; } ret v * 100 + w * 10 + a[2] as i64; }", 356 % 256, ""),
     ("a pointer that is Undefined", "i64 main() { i64 *p = Undefined; if (p is Undefined) { ret 4; } ret 5; }", 4, ""),
+    ("a global index keeps its proof through a call in the value", "global { i64 gi = 2; u8[4] a; }\nu8 f() { gi = 100; ret 9; }\n"
+     "i64 main() { if (gi is Undefined) { ret 1; } if (gi in 0..4) { a[gi] = f(); } ret a[2] as i64; }", 9, ""),
     ("a local's slot used again", "i64 main() { i64 s = 0; { i64 a = 5; s = a; } { i64 b = 2; s = s * 10 + b; } ret s; }", 52, ""),
     ("names with a dash", "i64 a-b(i64 c-d) { ret c-d + 1; }\ni64 main() { i64 r = a-b(2) else { ret 9; }; ret r; }", 3, ""),
     ("unsigned as 64 bits, with large constants", "global { u64 s = 88172645463325252; }\ni64 main() { s = s * 6364136223846793005 + 1442695040888963407; u64 t = s / 72057594037927936; i64 r = t as i64 else { ret 1; }; ret r; }", 189, ""),
@@ -276,6 +278,221 @@ PROGRAMS = [
     ("casts of literals", "i64 main() { u8 a = 300 as u8; i8 b = 300 as i8; u8 c = -1 as u8; if (a != 44) { ret 1; } if (not (b is Undefined)) { ret 2; } if (c != 255) { ret 3; } ret 4; }", 4, ""),
     ("labels", "@N (4)\n@TWICE (N * 2)\nglobal { u8[TWICE] a; }\ni64 main() { a[TWICE - 1] = N; ret a[7] as i64 + TWICE; }", 12, ""),
 ]
+
+
+ALLOC_PROGRAMS = [
+    ("length, and writing all of it", "i64 main() { u8[] *b = alloc<u8>(40) else { ret 1; }; for (i64 i = 0; i < b.len; i++) { b[i] = 2; } i64 s = 0; for (i64 i = 0; i < b.len; i++) { s = s + b[i] as i64; } if (s is Undefined) { ret 2; } ret s; }", 80, ()),
+    ("wide elements", "i64 main() { i64[] *b = alloc<i64>(5) else { ret 1; }; for (i64 i = 0; i < b.len; i++) { b[i] = i * 3; } i64 v = 0; for (i64 i = 0; i < b.len; i++) { v = b[i]; } if (v is Undefined) { ret 2; } ret v; }", 12, ()),
+    ("struct elements", "struct P { u8 a; i64 b; }\ni64 main() { P[] *s = alloc<P>(3) else { ret 1; }; for (i64 i = 0; i < s.len; i++) { s[i].a = 9; s[i].b = i; } i64 r = 0; for (i64 i = 0; i < s.len; i++) { r = r + s[i].b + s[i].a as i64; } if (r is Undefined) { ret 2; } ret r; }", 30, ()),
+    ("starts cleared", "i64 main() { u8[] *b = alloc<u8>(64) else { ret 1; }; i64 s = 0; for (i64 i = 0; i < b.len; i++) { s = s + b[i] as i64; } if (s is Undefined) { ret 2; } ret s + 5; }", 5, ()),
+    ("cleared when used again", "i64 main() { u8[] *a = alloc<u8>(64) else { ret 1; }; for (i64 i = 0; i < a.len; i++) { a[i] = 7; } free(a); u8[] *b = alloc<u8>(64) else { ret 2; }; i64 s = 0; for (i64 i = 0; i < b.len; i++) { s = s + b[i] as i64; } if (s is Undefined) { ret 3; } ret s + 5; }", 5, ()),
+    ("a copy of a freed pointer is dead", "i64 main() { u8[] *p = alloc<u8>(16) else { ret 1; }; u8[] *q = p; if (q is Undefined) { ret 2; } free(p); if (q is Undefined) { ret 7; } ret 3; }", 7, ()),
+    ("still dead when the block is used again", "i64 main() { u8[] *p = alloc<u8>(16) else { ret 1; }; u8[] *q = p; free(p); u8[] *n = alloc<u8>(16) else { ret 2; }; if (not (q is Undefined)) { ret 3; } if (n is Undefined) { ret 4; } ret 7; }", 7, ()),
+    ("else refuses a dead pointer", "i64 main() { u8[] *p = alloc<u8>(16) else { ret 1; }; u8[] *q = p; free(p); u8[] *r = q else { ret 7; }; ret r.len; }", 7, ()),
+    ("skip refuses a dead pointer", "u8[] *f(u8[] *q) { u8[] *r = q skip; ret r; }\ni64 main() { u8[] *p = alloc<u8>(16) else { ret 1; }; u8[] *q = p; free(p); u8[] *s = f(q); if (s is Undefined) { ret 7; } ret 2; }", 7, ()),
+    ("a cleared pointer is Undefined", "struct N { i64 *p; }\nglobal { i64 *g; }\ni64 main() { i64 *q = g; if (not (q is Undefined)) { ret 1; } N n = 0; i64 *r = n.p; if (r is Undefined) { ret 7; } ret 2; }", 7, ()),
+    ("a pointer to a global stays alive", "global { i64 g; }\ni64 f() { ret 1; }\ni64 main() { i64 *p = &g; i64 a = f() else { ret 1; }; if (p is Undefined) { ret 2; } *p = 7; i64 v = g; if (v is Undefined) { ret 3; } ret v; }", 7, ()),
+    ("a pointer passed along and printed", PRINT + "void show(u8[] *p) { if (p is Undefined) { ret; } print(*p); }\ni64 main() { u8[] *b = alloc<u8>(3) else { ret 1; }; for (i64 i = 0; i < b.len; i++) { b[i] = 65; } show(b); ret 4; }", 4, ()),
+    ("a pointer kept in a struct, and edited", "struct H { u8[] *p; }\nvoid swap(edit u8[] *x) { u8[] *n = alloc<u8>(9) else { ret; }; if (x is Undefined) { ret; } free(x); x = n; }\ni64 main() { u8[] *b = alloc<u8>(3) else { ret 1; }; swap(b); H h = 0; h.p = b; u8[] *c = h.p; if (c is Undefined) { ret 2; } ret c.len; }", 9, ()),
+    ("no room gives Undefined", "i64 main() { u8[] *b = alloc<u8>(100000) else { ret 9; }; ret 1; }", 9, ("--heap", "4096")),
+    ("the heap running out gives Undefined", "i64 main() { for (i64 i = 0; i < 1000; i++) { u8[] *b = alloc<u8>(100) else { ret 9; }; } ret 1; }", 9, ("--heap", "4096")),
+    ("exactly the heap", "i64 main() { u8[] *b = alloc<u8>(4080) else { ret 1; }; u8[] *c = alloc<u8>(1) else { ret 9; }; ret 2; }", 9, ("--heap", "4096")),
+    ("a negative count gives Undefined", "global { i64 n = -1; }\ni64 main() { i64 c = n; if (c is Undefined) { ret 1; } u8[] *b = alloc<u8>(c) else { ret 9; }; ret 2; }", 9, ()),
+    ("a count that overflows gives Undefined", "global { i64 n = 4611686018427387904; }\ni64 main() { i64 c = n; if (c is Undefined) { ret 1; } i64[] *b = alloc<i64>(c) else { ret 9; }; ret 2; }", 9, ()),
+    ("a count of zero", "i64 main() { u8[] *b = alloc<u8>(0) else { ret 1; }; i64 n = b.len; free(b); ret n + 3; }", 3, ()),
+    ("freeing gives the room back", "i64 main() { for (i64 i = 0; i < 20000; i++) { u8[] *b = alloc<u8>(1000) else { ret 9; }; free(b); } ret 3; }", 3, ("--heap", "65536")),
+    ("a generation never wraps round", "i64 main() { u8[] *first = alloc<u8>(16) else { ret 1; }; u8[] *keep = first; free(first); for (i64 i = 0; i < 70000; i++) { u8[] *b = alloc<u8>(16) else { ret 9; }; free(b); if (not (keep is Undefined)) { ret 7; } } ret 3; }", 3, ()),
+    ("every size at once", """struct Slot { u8[] *p; u8 tag; }
+global { Slot[16] slots; u64 seed = 12345; }
+u64 rnd() { seed = seed * 6364136223846793005 + 1442695040888963407; ret seed / 4294967296; }
+i64 main() {
+    for (i64 k = 0; k < 4000; k++) {
+        u64 r = rnd();
+        i64 s = (r % 16) as i64 else { ret 1; };
+        u64 r2 = rnd();
+        i64 n = (r2 % 3000) as i64 else { ret 1; };
+        if (s in 0..16) {
+            u8[] *cur = slots[s].p;
+            if (cur is Undefined) {
+                u8[] *b = alloc<u8>(n) else { ret 2; };
+                u8 tag = (k % 250 + 1) as u8;
+                for (i64 i = 0; i < b.len; i++) {
+                    if (b[i] != 0) { ret 3; }
+                    b[i] = tag;
+                }
+                slots[s].p = b;
+                slots[s].tag = tag;
+            } else {
+                u8 tag = slots[s].tag;
+                for (i64 i = 0; i < cur.len; i++) {
+                    if (cur[i] != tag) { ret 4; }
+                }
+                free(cur);
+                slots[s].p = Undefined;
+            }
+        }
+    }
+    ret 77;
+}
+""", 77, ("--heap", "1048576")),
+]
+
+
+def multi_file(mfc, tmp):
+    """Files named together share one namespace and one set of labels, and nothing can start in one and finish in the next."""
+    bad = []
+    a = os.path.join(tmp, "m_a.fahr")
+    b = os.path.join(tmp, "m_b.fahr")
+    asm = os.path.join(tmp, "m.nfahr")
+
+    def build(text_a, text_b):
+        with open(a, "w") as f:
+            f.write(text_a)
+        with open(b, "w") as f:
+            f.write(text_b)
+        return run([mfc, a, b, "-S", "-o", asm], text=True, errors="replace")
+
+    done = build("@N (4)\nstruct P { i64 x; }\nglobal { i64 g = 3; }\ni64 twice(i64 v) { ret v * 2 + later(); }\ni64 later2() { ret 0; }\n",
+                 "i64 later() { ret N; }\ni64 main() { P p = 0; p.x = g; i64 r = twice(p.x) else { ret 1; }; ret r; }\n")
+    if done.returncode != 0:
+        bad.append(f"two files: {done.stderr[:200]}")
+    else:
+        nfb = asm + ".nfb"
+        run([os.path.join(NF, "nfas"), asm, "-o", nfb], check=True)
+        got = run([os.path.join(NF, "nfrun"), nfb]).returncode
+        if got != 10:
+            bad.append(f"two files: exit {got}, wanted 10")
+    for name, text_a, text_b, want, in_file in [
+        ("the same name twice", "i64 f() { ret 1; }\n", "i64 f() { ret 2; }\ni64 main() { ret 0; }\n", "already taken", "m_b"),
+        ("two global blocks", "global { i64 a; }\n", "global { i64 b; }\ni64 main() { ret 0; }\n", "global", "m_b"),
+        ("a block running on into the next file", "void f() {\n", "}\ni64 main() { ret 0; }\n", "", "m_a"),
+        ("a label already used in an earlier file", "i64 x() { ret 0; }\n", "@x (1)\ni64 main() { ret 0; }\n", "already used above", "m_b"),
+        ("an error in the second file names it", "i64 f() { ret 1; }\n", "i64 main() { ret nothing; }\n", "does not exist", "m_b"),
+    ]:
+        done = build(text_a, text_b)
+        if done.returncode != 1 or want not in done.stderr or in_file not in done.stderr:
+            bad.append(f"{name}: exit {done.returncode}: {done.stderr[:200]}")
+    return bad
+
+
+def executables(mfc, tmp):
+    """One command gives a program that runs by itself, with nanoFahr's own tools nowhere on the path."""
+    bad = []
+    life = os.path.join(ROOT, "examples", "life.fahr")
+    exe = os.path.join(tmp, "life")
+    done = run([mfc, life, "-o", exe], text=True, errors="replace")
+    if done.returncode != 0:
+        return [f"building life: {done.stderr[:200]}"]
+    hand = os.path.join(tmp, "hand.nfb")
+    run([os.path.join(NF, "nfas"), os.path.join(ROOT, "examples", "life.nfahr"), "-o", hand], check=True)
+    want = run([os.path.join(NF, "nfrun"), "--allow", "1", hand])
+    got = run([exe], env={}, cwd=tmp)
+    if got.returncode != 5 or got.stdout != want.stdout:
+        bad.append(f"life as a program: exit {got.returncode}: {got.stderr[:200]!r}")
+    if sorted(f for f in os.listdir(tmp) if f.startswith("life")) != ["life"]:
+        bad.append(f"building leaves files behind: {sorted(os.listdir(tmp))}")
+    # The default name, as with gcc.
+    work = os.path.join(tmp, "default")
+    os.makedirs(work, exist_ok=True)
+    done = run([os.path.abspath(mfc), life], cwd=work, text=True, errors="replace")
+    if done.returncode != 0 or run([os.path.join(work, "a.out")]).returncode != 5:
+        bad.append(f"the default output: {done.stderr[:200]}")
+    # Moved elsewhere, and started through a relative path.
+    moved = os.path.join(work, "moved")
+    os.rename(exe, moved)
+    if run(["./moved"], cwd=work).returncode != 5:
+        bad.append("a moved program does not run")
+    # Stopping at each step.
+    nfb = os.path.join(work, "x.nfb")
+    if run([mfc, life, "--nfb", "-o", nfb]).returncode != 0 or run([os.path.join(NF, "nfrun"), "--allow", "1", nfb]).returncode != 5:
+        bad.append("--nfb does not give a working file")
+    src = os.path.join(work, "t.fahr")
+
+    def build(text, out):
+        with open(src, "w") as f:
+            f.write(text)
+        return run([mfc, src, "-o", out], text=True, errors="replace")
+
+    # A capability the host does not offer is found when building, and leaves nothing to run.
+    out = os.path.join(work, "cap")
+    done = build("host void show(read u8[] t) = 7;\ni64 main() { show(\"a\"); ret 0; }\n", out)
+    if done.returncode != 1 or "do not offer" not in done.stderr or os.path.exists(out):
+        bad.append(f"a capability nothing offers: exit {done.returncode}: {done.stderr[:200]}")
+    # Declaring one without using it asks for nothing.
+    out = os.path.join(work, "unused")
+    done = build("host void show(read u8[] t) = 7;\ni64 main() { ret 6; }\n", out)
+    if done.returncode != 0 or run([out]).returncode != 6:
+        bad.append(f"a capability declared and not used: {done.stderr[:200]}")
+    # Asking for a window gets the runner that has one, and only then. It says no to a frame or an event before a window is open, with no display needed.
+    out = os.path.join(work, "win")
+    done = build("struct Event { i64 kind; i64 key; i64 x; i64 y; }\nhost i64 window_open(i64 w, i64 h) = 3;\nhost void window_show(read u8[] rgba) = 4;\nhost i64 poll_event(edit Event e) = 5;\n"
+                 "global { u8[16] frame; }\ni64 main() { window_show(frame); Event e = 0; i64 got = poll_event(e) else { ret 1; }; if (got != -1) { ret 2; } ret 7; }\n", out)
+    if done.returncode != 0:
+        bad.append(f"a window program: {done.stderr[:200]}")
+    else:
+        got = run([out])
+        if got.returncode != 7:
+            bad.append(f"a window program with no window: exit {got.returncode}: {got.stderr[:200]!r}")
+        if os.path.getsize(out) < 300000:
+            bad.append("a program asking for a window did not get the window runner")
+    if os.path.getsize(os.path.join(work, "a.out")) > 100000:
+        bad.append("a text program carries the window runner")
+    fire = os.path.join(work, "fire")
+    done = run([mfc, os.path.join(ROOT, "examples", "fire.fahr"), "-o", fire], text=True, errors="replace")
+    if done.returncode != 0:
+        bad.append(f"the fire does not build: {done.stderr[:200]}")
+    # The manual has to cover every option the compiler takes, and every capability it offers.
+    with open(os.path.join(ROOT, "src", "main.c")) as f:
+        options = set(re.findall(r'strcmp\(argv\[i\], "(-[-\w]*)"\)', f.read()))
+    with open(os.path.join(ROOT, "man", "mfc.1")) as f:
+        manual = f.read().replace("\\-", "-")
+    for option in sorted(options):
+        if option not in manual:
+            bad.append(f"the manual does not mention {option}")
+    if len(options) < 6:
+        bad.append(f"found too few options to check the manual against: {options}")
+    for name in ("print", "scan", "window_open", "window_show", "poll_event"):
+        if name not in manual:
+            bad.append(f"the manual does not mention {name}")
+    # A file that is not there says so.
+    done = run([mfc, os.path.join(work, "no_such_file.fahr"), "-o", os.path.join(work, "none")], text=True, errors="replace")
+    if done.returncode != 1 or "No such file" not in done.stderr:
+        bad.append(f"a missing source file: exit {done.returncode}: {done.stderr[:200]}")
+    # A compile error leaves nothing behind.
+    out = os.path.join(work, "broken")
+    done = build("i64 main() { ret nothing; }\n", out)
+    if done.returncode != 1 or os.path.exists(out) or os.path.exists(out + ".nfahr"):
+        bad.append("a compile error leaves a file behind")
+    # A trap says so, and the sandbox is still there.
+    out = os.path.join(work, "over")
+    if build("i64 f(i64 n) { ret f(n) + 1; }\ni64 main() { i64 r = f(1) else { ret 1; }; ret r; }\n", out).returncode != 0:
+        bad.append("the overflowing program did not build")
+    else:
+        done = run([out])
+        if done.returncode != 126 or b"memory" not in done.stderr:
+            bad.append(f"a trap in a program: exit {done.returncode}: {done.stderr[:200]!r}")
+    # A program that runs for longer than nfrun's default limit is simply allowed to.
+    out = os.path.join(work, "long")
+    if build("i64 main() { i64 s = 0; for (i64 i = 0; i < 300000000; i++) { s = i; } ret 8; }\n", out).returncode != 0 or run([out]).returncode != 8:
+        bad.append("a long program did not finish")
+    # A runner with no program, and a damaged one, are refused.
+    data = open(os.path.join(work, "a.out"), "rb").read()
+    tail = os.path.join(work, "cut")
+    with open(tail, "wb") as f:
+        f.write(data[:-1])
+    os.chmod(tail, 0o755)
+    if run([tail]).returncode != 125:
+        bad.append("a program with its end cut off is not refused")
+    with open(tail, "wb") as f:
+        f.write(data[:-16] + (2 ** 60).to_bytes(8, "little") + data[-8:])
+    if run([tail]).returncode != 125:
+        bad.append("a program claiming a huge length is not refused")
+    # The output cannot be a source file.
+    with open(src, "w") as f:
+        f.write("i64 main() { ret 0; }\n")
+    if run([mfc, src, "-o", src]).returncode != 2 or "main" not in open(src).read():
+        bad.append("the output can overwrite the source")
+    return bad
 
 
 def deep(n):
@@ -297,13 +514,13 @@ def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, **kw)
 
 
-def compile_and_run(mfc, src, tmp, allow=("--allow", "1"), stack=None):
+def compile_and_run(mfc, src, tmp, allow=("--allow", "1"), stack=None, extra=()):
     fahr = os.path.join(tmp, "t.fahr")
     asm = os.path.join(tmp, "t.nfahr")
     nfb = os.path.join(tmp, "t.nfb")
     with open(fahr, "w", encoding="utf8") as f:
         f.write(src)
-    args = [mfc, fahr, "-o", asm] + (["--stack", str(stack)] if stack else [])
+    args = [mfc, fahr, "-S", "-o", asm] + (["--stack", str(stack)] if stack else []) + list(extra)
     done = run(args, text=True, errors="replace")
     if done.returncode != 0:
         return None, f"mfc exited {done.returncode}: {done.stderr.strip()[-300:]}", b""
@@ -355,14 +572,18 @@ def main():
                 code, err, out = compile_and_run(mfc, src, tmp, stack=4096)
                 if code is None or "memory" not in err.lower():
                     bad.append(f"{name}: exit {code}, and no memory fault: {err[:200]}")
-            # Every example in the reference has to reach the assembler, apart from what is not built yet.
+            for name, src, want, args in ALLOC_PROGRAMS:
+                code, err, out = compile_and_run(mfc, src, tmp, extra=args)
+                if code != want:
+                    bad.append(f"{name}: exit {code}, wanted {want}: {err[:220]}")
+            bad.extend(multi_file(mfc, tmp))
+            bad.extend(executables(mfc, tmp))
+            # Every example in the reference has to reach the assembler.
             examples = 0
             for page in sorted(glob.glob(os.path.join(ROOT, "docs", "reference", "*.md"))):
                 with open(page, encoding="utf8") as f:
                     text = f.read()
                 for code_text in re.findall(r"```fahr\n(.*?)```", text, re.S):
-                    if re.search(r"\b(alloc|free)\b", code_text):
-                        continue
                     examples += 1
                     code, err, out = compile_and_run(mfc, code_text, tmp)
                     if code is None:
@@ -370,7 +591,7 @@ def main():
             counts["examples"] = examples
             fahr = os.path.join(ROOT, "examples", "fire.fahr")
             asm = os.path.join(tmp, "fire.nfahr")
-            done = run([mfc, fahr, "-o", asm], text=True)
+            done = run([mfc, fahr, "-S", "-o", asm], text=True)
             if done.returncode != 0 or run([os.path.join(NF, "nfas"), asm, "-o", asm + ".nfb"]).returncode != 0:
                 bad.append("the fire does not compile")
     if bad:

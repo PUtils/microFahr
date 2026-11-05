@@ -25,19 +25,41 @@ Reads a whole source file into memory.
 
 - Exits with status 1 if it cannot be read, or holds a zero byte, which could not be told from the end.
 
+## `build_program`
+
+```c
+static int build_program(const char *asm_path, const char *out_path, int bytecode_only);
+```
+
+Takes assembly the rest of the way: assembles it, picks the runner that offers what it asks for, and writes the result, which is that runner with the bytecode
+added. A program that does not ask for a window does not get the runner that links a graphics library.
+
+
+**Parameters**
+
+- asm_path      - the assembly
+- out_path      - what to write
+- bytecode_only - 1 to write the bytecode alone, for another host
+
+
+**Return value**
+
+- 0 on success, 1 on failure, after saying why.
+
 ## `main`
 
 ```c
 int main(int argc, char **argv);
 ```
 
-Runs the compiler.
+Runs the compiler. Every file is named together, sharing one namespace and one set of labels in the order given. There is no linker.
 
 
 **Parameters**
 
 - argc - the argument count
-- argv - --dump file to print the syntax tree, --check file to type check, or file [--stack BYTES] -o out.nfahr to compile
+- argv - source files, and: -o FILE to name the output, a.out by default, -S to stop at assembly, --nfb to stop at bytecode, --dump to print the
+- syntax tree, --check to only check, --stack BYTES, --heap BYTES
 
 
 **Return value**
@@ -47,4 +69,4 @@ Runs the compiler.
 
 **Example**
 
-- mfc examples/life.fahr -o life.nfahr
+- mfc main.fahr ui.fahr -o game

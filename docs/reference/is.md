@@ -10,7 +10,7 @@ value is Undefined
 
 ## Description
 
-Tests for [Undefined](undefined.md). If it did not hold, the value is proved from there. On a pointer it compares the generation number, and so tests whether the pointer is alive. A type that cannot hold `Undefined` makes this a compile error.
+Tests for [Undefined](undefined.md). If it did not hold, the value is proved from there. On a pointer it tests whether it is alive: a freed pointer and a cleared one both count as `Undefined`. So does `else`, and so does `skip`. A type that cannot hold `Undefined` makes this a compile error.
 
 ## Example
 

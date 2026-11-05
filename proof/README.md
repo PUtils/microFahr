@@ -1,0 +1,48 @@
+# Proving MicroFahr
+
+**Decided 2026-11-05: the compiler is proved in HOL4 and built with CakeML.** Everything it says a program means becomes a theorem, not a
+promise from tested code. Fahr extends the same definitions, so that ENOUGH!, written in Fahr, can be proved on top of them.
+
+## Status: one slice, proved
+
+`sliceScript.sml` is a trial: signed 64-bit arithmetic with `Undefined`, locals, `if` and `while`. It holds a copy of the part of nanoFahr's
+machine it needs, the meaning of the source, a compiler, and `compiled_program_correct`: a program that runs to its end, compiled and started
+with its locals in place, reaches the end of its code with every local holding what the source says. No axioms, no `cheat`.
+
+`sliceProgScript.sml` turns the compiler into a CakeML program. It was compiled by CakeML's verified compiler to a native arm64 program on
+macOS, whose output ran on `nfrun` and gave the right answer.
+
+What the slice leaves out, all of it needed: fuel, byte encoding, locals in memory, calls, the checker, programs that do not end, the text
+the compiler prints, and a theorem joining the translation to the compiled binary.
+
+## Tools, pinned
+
+The versions have to match: a CakeML release binary rejects programs printed by a different CakeML source.
+
+| Tool | Version |
+|---|---|
+| Poly/ML | 5.9.2, Homebrew |
+| HOL4 | `1fd05b51725df8a16a10a3ec39f78e8e6f895200` |
+| CakeML source | `v3479`, `e8eca63` |
+| CakeML compiler | the `v3479` release, `cake-arm8-64.tar.gz` |
+
+HOL4 takes about 15 minutes to build, and CakeML's `basis` about 35 more, with up to 16 GB of memory.
+
+```bash
+export HOLDIR=path/to/HOL CAKEMLDIR=path/to/cakeml
+$HOLDIR/bin/Holmake sliceProgTheory
+```
+
+## The plan
+
+1. **Settle the language** where it is still open, starting with a checked option for unsigned arithmetic. Proofs are expensive to redo.
+2. **Port nanoFahr's machine to HOL4,** all of `Machine.v` and `Step.v`, and test the copy against the Rocq original with nanoFahr's
+   conformance vectors. No theorem can join two provers, so this agreement is tested, which is the cost of this choice.
+3. **Define MicroFahr formally:** values, `Undefined`, wrapping, memory, pointer generations, calls, hosts. The reference pages become
+   statements about this definition.
+4. **The checker in HOL4,** with soundness: an accepted program never reads an index out of range, a dead pointer, or an unproved value.
+5. **The generator in HOL4,** with correctness, down to the machine's bytes.
+6. **The lexer and parser in HOL4.**
+7. **Build `mfc` with CakeML.** The C compiler stays until then, and after as a second implementation to compare against.
+
+The runner and the window host stay in C. The machine inside the runner is the one proved in Rocq and built with CompCert.
