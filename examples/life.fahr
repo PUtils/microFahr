@@ -1,5 +1,5 @@
 // Conway's Game of Life, on a small board, printing each generation.
-// The sketch of what MicroFahr should look like. No compiler exists yet.
+// mfc examples/life.fahr -o life.nfahr, then nfas life.nfahr -o life.nfb, then nfrun --allow 1 life.nfb.
 
 @W (16)
 @H (8)
@@ -31,7 +31,7 @@ void step(read u8[H][W] from, edit u8[H][W] to) {
 }
 
 void show(read u8[H][W] board) {
-    u8[W + 1] line;
+    u8[W + 1] line = 0;
     line[W] = '\n';
     for (i64 y = 0; y < H; y++) {
         for (i64 x = 0; x < W; x++) {
@@ -55,7 +55,7 @@ i64 count(read u8[H][W] board) {
             }
         }
     }
-    return live;
+    ret live;
 }
 
 i64 main() {
@@ -74,6 +74,6 @@ i64 main() {
             step(b, a);
         }
     }
-    i64 live = count(a) else { return -1; };
-    return live;
+    i64 live = count(a) else { ret -1; };
+    ret live;
 }

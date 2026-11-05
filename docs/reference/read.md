@@ -16,10 +16,10 @@ A parameter borrowed for the call and not copied, which the function cannot writ
 
 ```fahr
 u8 first(read u8[4] a) {
-    return a[0];
+    ret a[0];
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

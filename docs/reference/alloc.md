@@ -10,19 +10,19 @@ alloc<T>(count)
 
 ## Description
 
-Asks for room for `count` values of `T`, and gives a `ptr<T[]>` that knows its length, or `Undefined` if it fails. The count has to be proved.
+Asks for room for `count` values of `T`, and gives a `T[] *` that knows its length, or `Undefined` if it fails. The count has to be proved.
 
 ## Example
 
 ```fahr
 void f() {
-    ptr<u8[]> b = alloc<u8>(16) else {
-        return;
+    u8[] * b = alloc<u8>(16) else {
+        ret;
     };
     free(b);
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

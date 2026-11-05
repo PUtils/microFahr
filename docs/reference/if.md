@@ -17,17 +17,17 @@ Runs a block when a `bool` condition holds. The parentheses and braces are requi
 ```fahr
 i64 sign(i64 x) {
     if (x is Undefined) {
-        return 0;
+        ret 0;
     }
     if (x < 0) {
-        return -1;
+        ret -1;
     } else if (x > 0) {
-        return 1;
+        ret 1;
     }
-    return 0;
+    ret 0;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

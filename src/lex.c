@@ -32,10 +32,10 @@ typedef struct {
 static const Keyword KEYWORDS[] = {
     {"const", T_CONST}, {"host", T_HOST}, {"global", T_GLOBAL}, {"struct", T_STRUCT}, {"ngc", T_NGC},
     {"gc", T_GC}, {"read", T_READ}, {"edit", T_EDIT}, {"if", T_IF}, {"else", T_ELSE},
-    {"while", T_WHILE}, {"for", T_FOR}, {"in", T_IN}, {"return", T_RETURN},
+    {"while", T_WHILE}, {"for", T_FOR}, {"in", T_IN}, {"ret", T_RETURN},
     {"break", T_BREAK}, {"continue", T_CONTINUE}, {"skip", T_SKIP}, {"as", T_AS}, {"is", T_IS},
     {"and", T_AND}, {"or", T_OR}, {"not", T_NOT}, {"true", T_TRUE}, {"false", T_FALSE},
-    {"Undefined", T_UNDEFINED}, {"alloc", T_ALLOC}, {"ptr", T_TYPE}, {"i8", T_TYPE}, {"i16", T_TYPE}, {"i32", T_TYPE}, {"i64", T_TYPE},
+    {"Undefined", T_UNDEFINED}, {"alloc", T_ALLOC}, {"ptr", T_PTR}, {"adr", T_ADR}, {"i8", T_TYPE}, {"i16", T_TYPE}, {"i32", T_TYPE}, {"i64", T_TYPE},
     {"u8", T_TYPE}, {"u16", T_TYPE}, {"u32", T_TYPE}, {"u64", T_TYPE}, {"f64", T_TYPE},
     {"bool", T_TYPE}, {"void", T_TYPE},
 };
@@ -312,6 +312,7 @@ static void lex_number(Lexer *lx)
     const char *start = lx->p;
     uint64_t v = 0;
     int base = 10;
+    int too_large = 0;
     t.line = lx->line;
     t.col = lx->col;
     t.kind = T_INT;
@@ -333,7 +334,7 @@ static void lex_number(Lexer *lx)
             break;
         }
         if (v > (UINT64_MAX - (uint64_t)d) / (uint64_t)base) {
-            lex_fail(lx, "this number does not fit in 64 bits", NULL);
+            too_large = 1;
         }
         v = v * (uint64_t)base + (uint64_t)d;
         advance(lx);
@@ -344,6 +345,9 @@ static void lex_number(Lexer *lx)
         while (*lx->p >= '0' && *lx->p <= '9') {
             advance(lx);
         }
+    }
+    if (too_large && t.kind == T_INT) {
+        lex_fail(lx, "this number does not fit in 64 bits", NULL);
     }
     if (is_name_char(*lx->p)) {
         lex_fail(lx, "a number cannot run into a name", NULL);
@@ -404,7 +408,7 @@ static int expand_label(Lexer *lx, const Token *name)
  *
  * Errors
  *   A compile error for a type whose width C leaves to the platform, like long, since every integer type
- *   here states its width.
+ *   here states its width, and for return, which is written ret.
  *
  * Notes
  *   A name with a label is replaced by the label's tokens here, as soon as it is seen.
@@ -429,6 +433,9 @@ static void lex_name(Lexer *lx)
         if (strcmp(t.text, VAGUE_TYPES[i]) == 0) {
             mf_error(lx->file, t.line, t.col, "types state their width: use i32, i64, u8, f64 and so on, not", t.text);
         }
+    }
+    if (strcmp(t.text, "return") == 0) {
+        mf_error(lx->file, t.line, t.col, "this is written ret, not", t.text);
     }
     if (t.kind == T_NAME && expand_label(lx, &t)) {
         return;
@@ -627,7 +634,7 @@ static void lex_one(Lexer *lx)
  *   None.
  *
  * Errors
- *   A compile error for a keyword, a type, free, a label that already exists, or a name already used.
+ *   A compile error for a keyword, a type, free, return, a label that already exists, or a name already used.
  *   A later declaration using the name is refused by the parser, as the name is then no longer a name.
  */
 static void check_label_name(const Lexer *lx, const char *name)
@@ -644,7 +651,7 @@ static void check_label_name(const Lexer *lx, const char *name)
             lex_fail(lx, "a label cannot take the name of part of the language", name);
         }
     }
-    if (strcmp(name, "free") == 0) {
+    if (strcmp(name, "free") == 0 || strcmp(name, "return") == 0) {
         lex_fail(lx, "a label cannot take the name of part of the language", name);
     }
     for (k = 0; k < lx->label_count; k = k + 1) {

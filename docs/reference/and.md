@@ -13,6 +13,8 @@ a & b
 
 Logical and, on `bool`, in two spellings that mean the same. The right side runs only if the left held, and is checked knowing it did, so `i < 8 and a[i] == 0` proves the index.
 
+A `&` before a value, with nothing on its left, takes an [address](ptr.md).
+
 ## Example
 
 ```fahr
@@ -22,12 +24,12 @@ global {
 
 bool f(i64 i) {
     if (i is Undefined) {
-        return false;
+        ret false;
     }
-    return i >= 0 & i < 8 and a[i] == 0;
+    ret i >= 0 & i < 8 and a[i] == 0;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

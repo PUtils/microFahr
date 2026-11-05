@@ -262,7 +262,7 @@ Reads a name, which may turn out to be a keyword or a type.
 **Errors**
 
 - A compile error for a type whose width C leaves to the platform, like long, since every integer type
-- here states its width.
+- here states its width, and for return, which is written ret.
 
 
 **Notes**
@@ -386,7 +386,7 @@ as its earlier uses would silently mean something else.
 
 **Errors**
 
-- A compile error for a keyword, a type, free, a label that already exists, or a name already used.
+- A compile error for a keyword, a type, free, return, a label that already exists, or a name already used.
 - A later declaration using the name is refused by the parser, as the name is then no longer a name.
 
 ## `value_is_expression`

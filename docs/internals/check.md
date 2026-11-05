@@ -410,7 +410,7 @@ Declares a variable. Shadowing is refused, so one name means one thing at a time
 
 **Return value**
 
-- The variable, with nothing proved.
+- The variable, with nothing proved, and counted as having a value, which a local declared with none then clears.
 
 
 **Errors**
@@ -613,7 +613,7 @@ a proof.
 
 **Example**
 
-- After if (i in 0..W), i is in range inside the branch. After if (x is Undefined) { return 1; }, x is proved from there on.
+- After if (i in 0..W), i is in range inside the branch. After if (x is Undefined) { ret 1; }, x is proved from there on.
 
 ## `require_proved`
 
@@ -822,7 +822,7 @@ Checks an expression, and works out what is known about its value.
 
 **Errors**
 
-- A compile error for an unknown name, or anything the functions it calls refuse.
+- A compile error for an unknown name, a variable read before it has a value, or anything the functions it calls refuse.
 
 ## `check_block`
 
@@ -849,7 +849,8 @@ Checks statements in their own scope, whose variables end with it.
 static void check_handled_value(Checker *c, Node *stmt, Value *v, Type *want);
 ```
 
-Checks the value being given to a declaration or an assignment, with any else or skip after it. Either of those proves it.
+Checks the value being given to a declaration or an assignment, with any else or skip after it. Either of those proves it. An array or a struct can
+be given 0, which clears all of it.
 
 
 **Parameters**
@@ -946,7 +947,8 @@ static void check_if(Checker *c, Node *n);
 ```
 
 Checks an if. What the condition says holds inside each branch. Afterwards only what neither branch changed is kept, and if a branch always
-leaves, what must be true to get past it holds from there on, which is how if (x is Undefined) { return 1; } proves x.
+leaves, what must be true to get past it holds from there on, which is how if (x is Undefined) { ret 1; } proves x. A variable has a value afterwards
+only if every way past the if gave it one.
 
 
 **Parameters**

@@ -13,6 +13,8 @@ T[N][M] name;
 
 A fixed number of values, held inline, with no pointer involved. `u8[H][W]` is `H` rows of `W` bytes. The length has to be a constant above 0, and labels count. As a `read` or `edit` parameter the length can be left out, as `u8[]`, and the borrow then carries it, which `.len` reads.
 
+A local array has to be given a value before anything can read or write it. `= 0` clears all of it. A global starts cleared.
+
 ## Example
 
 ```fahr
@@ -28,7 +30,7 @@ void clear() {
     }
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

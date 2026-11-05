@@ -21,14 +21,14 @@ global {
 
 void f(i64 i) {
     if (i is Undefined) {
-        return;
+        ret;
     }
     if (i >= 0 and i < 8) {
         a[i] = 1;
     }
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

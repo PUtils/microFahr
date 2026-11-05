@@ -18,10 +18,10 @@ Used only as a function's return type, meaning it returns nothing. A variable or
 void nothing() {
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 
 ## See also
 
-[return](return.md)
+[ret](ret.md)

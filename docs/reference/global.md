@@ -22,7 +22,7 @@ global {
     u8[16] buffer;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

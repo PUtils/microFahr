@@ -24,9 +24,9 @@ From tightest to loosest:
 
 ```fahr
 bool f(u8 a) {
-    return not a + 1 * 2 == 3 and a < 9;
+    ret not a + 1 * 2 == 3 and a < 9;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```

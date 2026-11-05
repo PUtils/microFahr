@@ -15,9 +15,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REF = os.path.join(ROOT, "docs", "reference")
 
 KEYWORD_PAGE = {"const": "const", "host": "host", "global": "global", "struct": "struct", "ngc": "gc-ngc", "gc": "gc-ngc", "read": "read",
-                "edit": "edit", "if": "if", "else": "if", "while": "while", "for": "for", "in": "in", "return": "return", "break": "break",
+                "edit": "edit", "if": "if", "else": "if", "while": "while", "for": "for", "in": "in", "ret": "ret", "break": "break",
                 "continue": "continue", "skip": "skip", "as": "as", "is": "is", "and": "and", "or": "or", "not": "not", "true": "true-false",
-                "false": "true-false", "Undefined": "undefined", "alloc": "alloc", "ptr": "ptr"}
+                "false": "true-false", "Undefined": "undefined", "alloc": "alloc", "ptr": "ptr", "adr": "ptr"}
 SYMBOL_PAGE = {"..": "in", "++": "increment", "--": "increment", "==": "equal", "!=": "not-equal", "<=": "less-equal", ">=": "greater-equal",
                "<<": "bitwise", ">>": "bitwise", "(": "call", ")": "call", "{": "if", "}": "if", "[": "index-operator", "]": "index-operator",
                ",": "call", ";": "assign", ".": "member", "?": "undefined", "=": "assign", "<": "less", ">": "greater", "+": "add", "-": "subtract",

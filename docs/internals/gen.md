@@ -1,0 +1,1312 @@
+# `src/gen.c`
+
+The code generator: a checked syntax tree in, nanoFahr assembly out. It is simple on purpose. Every local lives in memory, every expression is worked out in the temporaries r6 to r11, and nothing is optimised. It never decides whether a program is safe: the machine keeps it in its sandbox whatever this writes, and a bug here makes a wrong program, not an escape. It does have to keep the language's promises about Undefined, which the tests check against a model written separately. Registers: r0 returns, r1 to r5 are arguments, r6 to r11 are temporaries, r12 and r13 are scratch for a single operation, r14 is the stack pointer, r15 the return address. r0 to r5 are free while an expression is being worked out, as arguments are only loaded just before the call, which is why r5 can stand in when the temporaries run out. A value in a register is a whole word: signed types sign-extended, unsigned zero-extended, and Undefined is the word -2^63 whatever the type. In memory each signed type reserves its own lowest value, so a load and a store of a narrow signed value translate between the two. A frame, from the stack pointer upward: outgoing arguments, locals, spill slots, the saved return address. Each function is generated twice, first to measure those and then to write it, so no offset has to be patched afterwards.
+
+## `fail`
+
+```c
+static void fail(const Gen *g, const Node *n, const char *message);
+```
+
+Reports something the compiler cannot generate yet, or that a host call cannot express.
+
+
+**Parameters**
+
+- g       - the generator
+- n       - where
+- message - what is wrong
+
+
+**Return value**
+
+- Does not return.
+
+## `out_text`
+
+```c
+static void out_text(Gen *g, const char *text);
+```
+
+Adds text to the output, unless this is the measuring pass.
+
+
+**Parameters**
+
+- g    - the generator
+- text - the text
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- Exits with status 1 if memory runs out.
+
+## `op3`
+
+```c
+static void op3(Gen *g, const char *op, int a, int b, int c);
+```
+
+Writes a three-register instruction.
+
+
+**Parameters**
+
+- g       - the generator
+- op      - the instruction
+- a, b, c - the registers
+
+
+**Return value**
+
+- None.
+
+
+**Example**
+
+- op3(g, "add", 6, 6, 7) writes add r6, r6, r7.
+
+## `op2`
+
+```c
+static void op2(Gen *g, const char *op, int a, int b);
+```
+
+Writes a two-register instruction.
+
+
+**Parameters**
+
+- g    - the generator
+- op   - the instruction
+- a, b - the registers
+
+
+**Return value**
+
+- None.
+
+## `mem`
+
+```c
+static void mem(Gen *g, const char *op, int value, int base, int64_t off);
+```
+
+Writes a load or a store.
+
+
+**Parameters**
+
+- g     - the generator
+- op    - the instruction
+- value - the register loaded or stored
+- base  - the register holding the address
+- off   - added to the address
+
+
+**Return value**
+
+- None.
+
+## `li`
+
+```c
+static void li(Gen *g, int reg, int64_t value);
+```
+
+Loads a value that fits a signed 32 bits, which is all the instruction can hold.
+
+
+**Parameters**
+
+- g     - the generator
+- reg   - the register
+- value - the value
+
+
+**Return value**
+
+- None.
+
+## `load_const`
+
+```c
+static void load_const(Gen *g, int reg, uint64_t value);
+```
+
+Loads any 64-bit value, building one too large for li from its two halves.
+
+
+**Parameters**
+
+- g     - the generator
+- reg   - the register. It cannot be r12 or r13
+- value - the value
+
+
+**Return value**
+
+- None. r12 and r13 are clobbered for a large value.
+
+## `new_label`
+
+```c
+static int new_label(Gen *g);
+```
+
+Takes a new label number. Both passes over a function take the same numbers.
+
+
+**Parameters**
+
+- g - the generator
+
+
+**Return value**
+
+- The number.
+
+## `place`
+
+```c
+static void place(Gen *g, int label);
+```
+
+Puts a label here.
+
+
+**Parameters**
+
+- g     - the generator
+- label - the label
+
+
+**Return value**
+
+- None.
+
+## `jump`
+
+```c
+static void jump(Gen *g, int label);
+```
+
+Writes a jump to a label.
+
+
+**Parameters**
+
+- g     - the generator
+- label - the label
+
+
+**Return value**
+
+- None.
+
+## `branch`
+
+```c
+static void branch(Gen *g, int reg, int label);
+```
+
+Writes a jump taken if a register is not zero.
+
+
+**Parameters**
+
+- g     - the generator
+- reg   - the register
+- label - the label
+
+
+**Return value**
+
+- None.
+
+## `jal`
+
+```c
+static void jal(Gen *g, int label);
+```
+
+Writes a call to a label, with the return address in r15.
+
+
+**Parameters**
+
+- g     - the generator
+- label - the label
+
+
+**Return value**
+
+- None.
+
+## `temp`
+
+```c
+static int temp(int d);
+```
+
+Gives the register of a depth of expression.
+
+
+**Parameters**
+
+- d - the depth, from 0 to TEMPS - 1
+
+
+**Return value**
+
+- The register, r6 to r11.
+
+## `undefined_word`
+
+```c
+static void undefined_word(Gen *g, int reg);
+```
+
+Loads the word that means Undefined, -2^63, in as few instructions as it can be done.
+
+
+**Parameters**
+
+- g   - the generator
+- reg - the register. It cannot be r12
+
+
+**Return value**
+
+- None. r12 is clobbered.
+
+## `is_signed_type`
+
+```c
+static int is_signed_type(const Type *t);
+```
+
+Tests for a signed integer type.
+
+
+**Parameters**
+
+- t - the type
+
+
+**Return value**
+
+- 1 for i8 to i64, otherwise 0.
+
+## `is_big`
+
+```c
+static int is_big(const Type *t);
+```
+
+Tests for a type too large for a register, which is handled by its address.
+
+
+**Parameters**
+
+- t - the type
+
+
+**Return value**
+
+- 1 for an array or a struct, otherwise 0.
+
+## `align_of`
+
+```c
+static int64_t align_of(Gen *g, const Node *at, const Type *t);
+```
+
+Gives the alignment of a type: its size for a scalar, the largest member's for an array or a struct.
+
+
+**Parameters**
+
+- g  - the generator
+- at - where, for an error
+- t  - the type
+
+
+**Return value**
+
+- The alignment in bytes.
+
+## `field_offset`
+
+```c
+static int64_t field_offset(Gen *g, const Node *at, const Type *t, const char *name, int64_t *size);
+```
+
+Lays out a struct as C would, each field at the next multiple of its alignment. It gives a field's offset, or the size of the whole.
+
+
+**Parameters**
+
+- g    - the generator
+- at   - where, for an error
+- t    - the struct
+- name - the field, or NULL to measure the whole
+- size - receives the size of the whole, if not NULL
+
+
+**Return value**
+
+- The field's offset, or 0 with no name.
+
+## `size_of`
+
+```c
+static int64_t size_of(Gen *g, const Node *at, const Type *t);
+```
+
+Gives the size of a type in memory.
+
+
+**Parameters**
+
+- g  - the generator
+- at - where, for an error
+- t  - the type
+
+
+**Return value**
+
+- The size in bytes.
+
+
+**Errors**
+
+- A compile error for an array with no fixed size, or one too large to address.
+
+## `load_typed`
+
+```c
+static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t);
+```
+
+Loads a scalar. A narrow signed type's reserved value becomes the word for Undefined.
+
+
+**Parameters**
+
+- g    - the generator
+- reg  - the register loaded. It cannot be r12 or r13
+- base - the register holding the address
+- off  - added to the address
+- t    - the type
+
+
+**Return value**
+
+- None. r12 and r13 are clobbered for a narrow signed type.
+
+## `store_typed`
+
+```c
+static void store_typed(Gen *g, int reg, int base, int64_t off, const Type *t);
+```
+
+Stores a scalar. The word for Undefined becomes a narrow signed type's reserved value.
+
+
+**Parameters**
+
+- g    - the generator
+- reg  - the register stored, which may be changed. It cannot be r12 or r13
+- base - the register holding the address. It cannot be r12 or r13
+- off  - added to the address
+- t    - the type
+
+
+**Return value**
+
+- None. r12 and r13 are clobbered for a narrow signed type.
+
+## `fit_signed`
+
+```c
+static void fit_signed(Gen *g, int reg, const Type *t);
+```
+
+Makes a word Undefined if it is outside a narrow signed type. The word for Undefined is outside every one of them, so it stays.
+
+
+**Parameters**
+
+- g   - the generator
+- reg - the register. It cannot be r12 or r13
+- t   - the type. Nothing is done for i64
+
+
+**Return value**
+
+- None. r12 and r13 are clobbered.
+
+## `wrap_unsigned`
+
+```c
+static void wrap_unsigned(Gen *g, int reg, const Type *t);
+```
+
+Keeps the low bits of a word that belong to an unsigned type.
+
+
+**Parameters**
+
+- g   - the generator
+- reg - the register
+- t   - the type. Nothing is done for u64
+
+
+**Return value**
+
+- None. r12 is clobbered.
+
+## `take_spill`
+
+```c
+static int64_t take_spill(Gen *g);
+```
+
+Takes a spill slot, for a word to be kept while something else is worked out. Give it back with spill_top - 1.
+
+
+**Parameters**
+
+- g - the generator
+
+
+**Return value**
+
+- The slot's offset from the stack pointer.
+
+## `take_local`
+
+```c
+static int64_t take_local(Gen *g, const Node *at, int64_t size);
+```
+
+Takes room among the locals, until the end of the block.
+
+
+**Parameters**
+
+- g    - the generator
+- at   - where, for an error
+- size - how many bytes
+
+
+**Return value**
+
+- Its offset from the start of the locals.
+
+
+**Errors**
+
+- A compile error if a frame would not fit.
+
+## `add_local`
+
+```c
+static Local *add_local(Gen *g, const Node *at, const char *name, Type *type, int kind, int64_t size);
+```
+
+Declares a local or a parameter.
+
+
+**Parameters**
+
+- g    - the generator
+- at   - where, for an error
+- name - its name
+- type - its type
+- kind - V_VALUE or V_BORROW
+- size - how many bytes of the frame it needs
+
+
+**Return value**
+
+- The local.
+
+
+**Errors**
+
+- A compile error for too many in scope.
+
+## `find_local`
+
+```c
+static const Local *find_local(const Gen *g, const char *name);
+```
+
+Looks up a local, the innermost first.
+
+
+**Parameters**
+
+- g    - the generator
+- name - its name
+
+
+**Return value**
+
+- The local, or NULL if the name is a global.
+
+## `find_item`
+
+```c
+static const Node *find_item(const Gen *g, NodeKind kind, const char *name);
+```
+
+Finds a top-level item by name.
+
+
+**Parameters**
+
+- g    - the generator
+- kind - the kind of item
+- name - its name
+
+
+**Return value**
+
+- The item, or NULL.
+
+## `frame_off`
+
+```c
+static int64_t frame_off(const Gen *g, const Local *l);
+```
+
+Gives a local's offset from the stack pointer.
+
+
+**Parameters**
+
+- g - the generator
+- l - the local
+
+
+**Return value**
+
+- The offset.
+
+## `is_const`
+
+```c
+static int is_const(const Node *n);
+```
+
+Tests for an expression of number literals alone, which the checker has already shown to fit.
+
+
+**Parameters**
+
+- n - the expression
+
+
+**Return value**
+
+- 1 if it can be worked out now, otherwise 0.
+
+## `const_value`
+
+```c
+static int64_t const_value(const Node *n);
+```
+
+Works out an expression is_const accepted. The checker refused anything that divides by zero or does not fit.
+
+
+**Parameters**
+
+- n - the expression
+
+
+**Return value**
+
+- Its value. A literal above 2^63 - 1 comes back as the same 64 bits.
+
+## `float_bits`
+
+```c
+static uint64_t float_bits(double d);
+```
+
+Gives the IEEE encoding of a number, which is how a float sits in a register.
+
+
+**Parameters**
+
+- d - the number
+
+
+**Return value**
+
+- Its 64 bits.
+
+## `add_string`
+
+```c
+static int64_t add_string(Gen *g, const char *text, int64_t len);
+```
+
+Puts a string's bytes in the string table, sharing them with an identical one.
+
+
+**Parameters**
+
+- g    - the generator
+- text - the bytes
+- len  - how many
+
+
+**Return value**
+
+- Its offset in the table.
+
+## `second`
+
+```c
+static int second(Gen *g, Node *n, int d, Type *want);
+```
+
+Works out a second value while temp(d) holds the first. When the temporaries have run out it spills the first, and the second lands in r5.
+
+
+**Parameters**
+
+- g    - the generator
+- n    - the expression
+- d    - the first value's depth
+- want - the type it should take, for a literal
+
+
+**Return value**
+
+- The register holding the second value.
+
+## `gen_arith`
+
+```c
+static void gen_arith(Gen *g, const Node *n, const Type *t, char op, int a, int b);
+```
+
+Writes arithmetic. Signed gives Undefined when the result does not fit or an input was it, unsigned wraps, and floats follow IEEE.
+
+
+**Parameters**
+
+- g  - the generator
+- n  - where, for an error
+- t  - the type
+- op - one of + - * / %
+- a  - the register of the first value, which receives the result. It cannot be r12 or r13
+- b  - the register of the second. It cannot be r12 or r13
+
+
+**Return value**
+
+- None.
+
+## `gen_compare`
+
+```c
+static void gen_compare(Gen *g, const char *op, const Type *t, int rd, int a, int b);
+```
+
+Writes a comparison, giving 1 or 0. Both sides are proved, so neither is Undefined.
+
+
+**Parameters**
+
+- g  - the generator
+- op - the operator
+- t  - the type compared
+- rd - the register receiving the answer
+- a  - the left register
+- b  - the right register
+
+
+**Return value**
+
+- None. r12 is clobbered.
+
+## `gen_len`
+
+```c
+static void gen_len(Gen *g, const Node *base, int d);
+```
+
+Works out an array's length.
+
+
+**Parameters**
+
+- g    - the generator
+- base - the array, or a pointer to it
+- d    - the depth to leave it at
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- A compile error if the length cannot be found.
+
+## `gen_addr`
+
+```c
+static void gen_addr(Gen *g, Node *n, int d);
+```
+
+Works out where something is in memory.
+
+
+**Parameters**
+
+- g - the generator
+- n - a name, an index, a member, a dereference, or a call returning something big
+- d - the depth to leave the address at
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- A compile error for anything else.
+
+## `call_copy`
+
+```c
+static void call_copy(Gen *g, int dst, int src, int64_t size);
+```
+
+Copies a big value with the runtime's byte loop. It uses only r0 to r5 and r15, so temporaries survive it.
+
+
+**Parameters**
+
+- g    - the generator
+- dst  - the register holding where to
+- src  - the register holding where from
+- size - how many bytes
+
+
+**Return value**
+
+- None.
+
+## `call_clear`
+
+```c
+static void call_clear(Gen *g, int dst, int64_t size);
+```
+
+Clears a big value with the runtime's byte loop. It uses only r0 to r5 and r15, so temporaries survive it.
+
+
+**Parameters**
+
+- g    - the generator
+- dst  - the register holding where
+- size - how many bytes
+
+
+**Return value**
+
+- None.
+
+## `gen_host_call`
+
+```c
+static void gen_host_call(Gen *g, const Node *n, const Node *def, const int64_t *slots);
+```
+
+Loads the registers of a host call from the spill slots its arguments were worked out into, and makes it. With no borrow it is a word call,
+with values in r1 and r2. With one it is a byte call: a read borrow in r1 and r2, an edit borrow in r3 and r4, and a value in r5.
+
+
+**Parameters**
+
+- g     - the generator
+- n     - the call
+- def   - the host function
+- slots - where each word of the arguments is
+
+
+**Return value**
+
+- None. The answer is in r0.
+
+
+**Errors**
+
+- A compile error for a host function whose parameters do not fit those registers.
+
+## `gen_call`
+
+```c
+static void gen_call(Gen *g, Node *n, int d);
+```
+
+Writes a call. Live temporaries are kept in spill slots, as is each argument until they are all known, as working one out can call
+something else. The first five words go in r1 to r5 and the rest on the stack. A big value goes by its address, and the callee copies it. A
+borrow is an address, followed by the length if the parameter has no fixed one. A returned struct goes through a hidden first word.
+
+
+**Parameters**
+
+- g - the generator
+- n - the N_CALL
+- d - the depth to leave the answer at
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- A compile error for alloc and free, which are not built yet.
+
+## `gen_cast`
+
+```c
+static void gen_cast(Gen *g, Node *n, int d);
+```
+
+Writes value as type. To an unsigned type it keeps the low bits. To a signed type, what does not fit gives Undefined. An f64 that is a NaN or
+out of range is what does not fit it, and going to an unsigned type it first goes through ftoi, which stops at the ends of a signed 64 bits.
+
+
+**Parameters**
+
+- g - the generator
+- n - the N_CAST
+- d - the depth to leave the answer at
+
+
+**Return value**
+
+- None.
+
+## `gen_in`
+
+```c
+static void gen_in(Gen *g, Node *n, int d);
+```
+
+Writes value in from..to, which holds if value >= from and value < to.
+
+
+**Parameters**
+
+- g - the generator
+- n - the N_IN
+- d - the depth to leave the answer at
+
+
+**Return value**
+
+- None.
+
+## `gen_binary`
+
+```c
+static void gen_binary(Gen *g, Node *n, int d);
+```
+
+Writes a binary operator. The right side of and and or runs only if it is needed.
+
+
+**Parameters**
+
+- g - the generator
+- n - the N_BINARY
+- d - the depth to leave the answer at
+
+
+**Return value**
+
+- None.
+
+## `gen_expr`
+
+```c
+static void gen_expr(Gen *g, Node *n, int d, Type *want);
+```
+
+Works out an expression into temp(d), leaving the temporaries below it alone. A big value is left as its address.
+
+
+**Parameters**
+
+- g    - the generator
+- n    - the expression
+- d    - the depth
+- want - the type a literal or Undefined should take, as it has none of its own, or NULL
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- A compile error for alloc, which is not built yet.
+
+## `gen_leave`
+
+```c
+static void gen_leave(Gen *g);
+```
+
+Jumps to the end of the function, with the answer in r0.
+
+
+**Parameters**
+
+- g - the generator
+
+
+**Return value**
+
+- None.
+
+## `gen_value_handled`
+
+```c
+static void gen_value_handled(Gen *g, Node *stmt, Type *want);
+```
+
+Works out the value of a declaration or an assignment into temp(0), then takes its else block, or its skip, if it is Undefined.
+
+
+**Parameters**
+
+- g    - the generator
+- stmt - the N_VAR or N_ASSIGN
+- want - the type being given a value
+
+
+**Return value**
+
+- None.
+
+## `is_clear`
+
+```c
+static int is_clear(const Node *stmt, const Type *t);
+```
+
+Tests for = 0 given to an array or a struct, which clears all of it.
+
+
+**Parameters**
+
+- stmt - the N_VAR or N_ASSIGN
+- t    - the type being given a value
+
+
+**Return value**
+
+- 1 if it is, otherwise 0.
+
+## `gen_var`
+
+```c
+static void gen_var(Gen *g, Node *n);
+```
+
+Writes a local's declaration. The value is worked out first, as it cannot see the new name.
+
+
+**Parameters**
+
+- g - the generator
+- n - the N_VAR
+
+
+**Return value**
+
+- None.
+
+## `gen_assign`
+
+```c
+static void gen_assign(Gen *g, Node *n);
+```
+
+Writes an assignment. The value is worked out before where it goes.
+
+
+**Parameters**
+
+- g - the generator
+- n - the N_ASSIGN
+
+
+**Return value**
+
+- None.
+
+## `gen_step`
+
+```c
+static void gen_step(Gen *g, Node *n);
+```
+
+Writes ++ or --.
+
+
+**Parameters**
+
+- g - the generator
+- n - the N_STEP
+
+
+**Return value**
+
+- None.
+
+## `gen_if`
+
+```c
+static void gen_if(Gen *g, Node *n);
+```
+
+Writes an if.
+
+
+**Parameters**
+
+- g - the generator
+- n - the N_IF
+
+
+**Return value**
+
+- None.
+
+## `gen_loop`
+
+```c
+static void gen_loop(Gen *g, Node *cond, Node *update, const Node *body);
+```
+
+Writes the part a while and a for share: test, body, update, again.
+
+
+**Parameters**
+
+- g      - the generator
+- cond   - the condition, or NULL for always
+- update - the update, or NULL
+- body   - the block
+
+
+**Return value**
+
+- None.
+
+## `gen_return`
+
+```c
+static void gen_return(Gen *g, Node *n);
+```
+
+Writes ret. A big value is copied to the caller's hidden address, which is also the answer.
+
+
+**Parameters**
+
+- g - the generator
+- n - the N_RETURN
+
+
+**Return value**
+
+- None.
+
+## `gen_block`
+
+```c
+static void gen_block(Gen *g, const Node *block);
+```
+
+Writes a block. Its locals end with it, and their room can be used again.
+
+
+**Parameters**
+
+- g     - the generator
+- block - the N_BLOCK
+
+
+**Return value**
+
+- None.
+
+## `gen_statement`
+
+```c
+static void gen_statement(Gen *g, Node *n);
+```
+
+Writes a statement.
+
+
+**Parameters**
+
+- g - the generator
+- n - the statement
+
+
+**Return value**
+
+- None.
+
+## `gen_params`
+
+```c
+static void gen_params(Gen *g, Node *f);
+```
+
+Moves a function's arguments from where the call left them into its frame, then copies any big value in, as the caller keeps its own.
+
+
+**Parameters**
+
+- g - the generator
+- f - the N_FUNC
+
+
+**Return value**
+
+- None.
+
+## `gen_function_pass`
+
+```c
+static void gen_function_pass(Gen *g, Node *f, int first_label);
+```
+
+Generates one function once. Moving the stack pointer and then loading from where it landed is the overflow check: if the frame did not fit, the
+subtraction has wrapped, the load is out of bounds, and the machine stops with MemFault before anything has been written.
+
+
+**Parameters**
+
+- g           - the generator
+- f           - the N_FUNC
+- first_label - where its labels start, the same for both passes
+
+
+**Return value**
+
+- None.
+
+## `gen_function`
+
+```c
+static void gen_function(Gen *g, Node *f);
+```
+
+Generates a function: once silently to measure its frame, then again to write it.
+
+
+**Parameters**
+
+- g - the generator
+- f - the N_FUNC
+
+
+**Return value**
+
+- None.
+
+## `gen_runtime`
+
+```c
+static void gen_runtime(Gen *g);
+```
+
+Writes the two byte loops, copying and clearing, if anything uses them. They touch only r0 to r5.
+
+
+**Parameters**
+
+- g - the generator
+
+
+**Return value**
+
+- None.
+
+## `gen_startup`
+
+```c
+static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack);
+```
+
+Writes the start of the program, which sets up the stack, stores the strings and the globals' initial values, and calls main. The machine's data
+section loads at address 0, where the stack is, so these are stored rather than loaded. Strings go four bytes at a time, so a last partial chunk
+writes up to three zero bytes past the table, which is why memory has four bytes more than the table needs.
+
+
+**Parameters**
+
+- g          - the generator
+- to         - the output
+- main_index - main's number
+- stack      - the stack's size
+
+
+**Return value**
+
+- None.
+
+## `generate_program`
+
+```c
+void generate_program(const char *file, Node *program, FILE *to, int64_t stack);
+```
+
+Writes a checked program as nanoFahr assembly.
+
+
+**Parameters**
+
+- file    - the source file's name, for errors
+- program - the N_PROGRAM, which check_program has accepted
+- to      - the output
+- stack   - the stack's size in bytes
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- A compile error for what cannot be generated yet, or memory too large to address.

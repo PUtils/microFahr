@@ -15,14 +15,14 @@ Gives memory back. The pointer has to be proved alive, and is not proved afterwa
 ## Example
 
 ```fahr
-void f(ptr<u8[]> p) {
+void f(u8[] * p) {
     if (p is Undefined) {
-        return;
+        ret;
     }
     free(p);
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

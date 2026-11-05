@@ -17,12 +17,12 @@ Tests for [Undefined](undefined.md). If it did not hold, the value is proved fro
 ```fahr
 i64 f(i64 a) {
     if (a is Undefined) {
-        return 0;
+        ret 0;
     }
-    return 1;
+    ret 1;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

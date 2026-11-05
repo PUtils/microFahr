@@ -19,6 +19,6 @@ Ignored by the compiler. Block comments do not nest.
 // A comment.
 /* Another. */
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```

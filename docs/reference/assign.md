@@ -20,7 +20,7 @@ void f() {
     x = 2;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

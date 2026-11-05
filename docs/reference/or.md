@@ -17,10 +17,10 @@ Logical or, on `bool`, in two spellings that mean the same. The right side runs 
 
 ```fahr
 bool f(u8 a) {
-    return a == 1 or a == 2 | a == 3;
+    ret a == 1 or a == 2 | a == 3;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

@@ -21,10 +21,10 @@ u8 last(read u8[] s) {
     for (i64 i = 0; i < s.len; i++) {
         c = s[i];
     }
-    return c;
+    ret c;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

@@ -19,7 +19,7 @@ host void print(read u8[] text) = 1;
 
 i64 main() {
     print("hello\n");
-    return 0;
+    ret 0;
 }
 ```
 

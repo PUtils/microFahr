@@ -19,10 +19,10 @@ Logical not, on `bool`, in two spellings that mean the same.
 
 ```fahr
 bool f(u8 a, u8 b) {
-    return !a == b;
+    ret !a == b;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

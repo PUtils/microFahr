@@ -16,10 +16,10 @@ Addition of two values of the same type. A literal takes the other side's type. 
 
 ```fahr
 i64 f(i64 a) {
-    return a + 2;
+    ret a + 2;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

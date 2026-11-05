@@ -31,15 +31,20 @@ Reads a whole source file into memory.
 int main(int argc, char **argv);
 ```
 
-Runs the compiler. So far it parses and checks a program, as code generation does not exist yet.
+Runs the compiler.
 
 
 **Parameters**
 
 - argc - the argument count
-- argv - --dump to print the syntax tree or --check to type check, then the source file
+- argv - --dump file to print the syntax tree, --check file to type check, or file [--stack BYTES] -o out.nfahr to compile
 
 
 **Return value**
 
 - 0 on success, 1 for a compile error, 2 for wrong arguments.
+
+
+**Example**
+
+- mfc examples/life.fahr -o life.nfahr

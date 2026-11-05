@@ -1,12 +1,12 @@
-# `return`
+# `ret`
 
 *Keywords and statements.*
 
 ## Synopsis
 
 ```
-return value;
-return;
+ret value;
+ret;
 ```
 
 ## Description
@@ -17,10 +17,10 @@ Leaves a function. A function that returns a value has to return one on every pa
 
 ```fahr
 i64 f(i64 a) {
-    return a + 1;
+    ret a + 1;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

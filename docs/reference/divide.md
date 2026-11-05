@@ -16,10 +16,10 @@ Division, truncating toward zero. **The divisor has to be proved non-zero,** and
 
 ```fahr
 i64 half(i64 a) {
-    return a / 2;
+    ret a / 2;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

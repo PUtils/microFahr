@@ -186,7 +186,7 @@ gives Undefined, and the program has to deal with that. free(p) is an ordinary c
 
 **Example**
 
-- ptr<u8[]> buffer = alloc<u8>(1024) else { return 1; };
+- ptr<u8[]> buffer = alloc<u8>(1024) else { ret 1; };
 
 ## `parse_primary`
 
@@ -235,7 +235,7 @@ Parses a primary expression followed by any number of indexes and field accesses
 static Node *parse_unary(Parser *ps);
 ```
 
-Parses negation, and a C-style cast, (u8)x, which means the same as x as u8. Both bind tighter than as, so -x as u8 is (-x) as u8. A parenthesis
+Parses negation, a dereference, *p or ptr p, an address, &x or adr x, and a C-style cast, (u8)x, which means the same as x as u8. Both bind tighter than as, so -x as u8 is (-x) as u8. A parenthesis
 opens a cast only when a built-in type comes right after it, so (x) is still a grouping.
 
 
@@ -379,22 +379,22 @@ Parses a whole expression. or, or its other spelling |, binds loosest.
 ## `parse_type`
 
 ```c
-static Node *parse_type(Parser *ps, int allow_unsized);
+static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer);
 ```
 
-Parses a type: a base type, or ptr<T>, then any number of array dimensions. Pointers take deliberate
-syntax, so that nobody writes one by accident.
+Parses a type: a base type, then any number of array dimensions, then any number of * or ptr, which mean the same.
 
 
 **Parameters**
 
 - ps            - the parser
-- allow_unsized - 1 if [] is allowed, which only a borrow's parameter type or a pointer's target may have
+- allow_unsized - 1 if [] is allowed with no pointer after it, which only a borrow's parameter type may have
+- allow_pointer - 0 after as and in a cast, where a * is a multiplication, and there is no converting to a pointer
 
 
 **Return value**
 
-- The N_TYPE node.
+- The N_TYPE node. A pointer's node has the text ptr, and what it points to in b.
 
 
 **Errors**
@@ -404,7 +404,7 @@ syntax, so that nobody writes one by accident.
 
 **Example**
 
-- u8[H][W], read u8[] text, and ptr<u8[]>.
+- u8[H][W], read u8[] text, u8[] *buffer, Point ptr p.
 
 ## `parse_after_value`
 

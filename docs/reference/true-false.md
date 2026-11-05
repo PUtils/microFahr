@@ -21,6 +21,6 @@ void f() {
     b = false;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```

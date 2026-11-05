@@ -3,6 +3,7 @@
 #define MF_AST_H
 
 #include <stdint.h>
+#include <stdio.h>
 #include "lex.h"
 
 typedef enum {
@@ -13,8 +14,8 @@ typedef enum {
     N_FIELD,    /* text: name. a: type */
     N_FUNC,     /* text: name. a: return type. b: first param. c: body */
     N_PARAM,    /* text: name. a: type. flag: PASS_ value */
-    N_TYPE,     /* text: base type. a: first dimension, an expression or N_UNSIZED.
-                   b: for ptr, what it points to */
+    N_TYPE,     /* text: base type, or ptr for a pointer, whose target is b.
+                   a: first dimension, an expression or N_UNSIZED */
     N_UNSIZED,  /* the [] of an array borrow */
     N_BLOCK,    /* a: first statement */
     N_IF,       /* a: condition. b: then. c: else or NULL */
@@ -41,6 +42,8 @@ typedef enum {
     N_CALL,     /* text: function. a: first argument */
     N_CAST,     /* a: value. b: type */
     N_ALLOC,    /* a: element type. b: count */
+    N_DEREF,    /* a: the pointer */
+    N_ADDR,     /* a: what it points at */
     N_IS_UNDEFINED, /* a: value */
     N_IN        /* a: value. b: from. c: to */
 } NodeKind;
@@ -78,5 +81,6 @@ typedef struct Node {
 Node *parse_program(const char *file, const TokenList *tokens);
 void dump_node(const Node *n);
 void check_program(const char *file, Node *program);
+void generate_program(const char *file, Node *program, FILE *to, int64_t stack);
 
 #endif

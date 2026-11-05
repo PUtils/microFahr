@@ -12,7 +12,7 @@ Reserved for Fahr, which chooses memory management per function. MicroFahr only 
 ngc void f() {
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

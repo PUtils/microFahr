@@ -21,7 +21,7 @@ void f() {
     f64 c = 1.5;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

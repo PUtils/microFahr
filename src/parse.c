@@ -16,7 +16,7 @@ typedef struct {
 } Parser;
 
 static Node *parse_expr(Parser *ps);
-static Node *parse_type(Parser *ps, int allow_unsized);
+static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer);
 static Node *parse_block(Parser *ps);
 static Node *parse_statement(Parser *ps);
 
@@ -226,14 +226,14 @@ static Node *parse_arguments(Parser *ps)
  *   The N_ALLOC node.
  *
  * Example
- *   ptr<u8[]> buffer = alloc<u8>(1024) else { return 1; };
+ *   ptr<u8[]> buffer = alloc<u8>(1024) else { ret 1; };
  */
 static Node *parse_alloc(Parser *ps)
 {
     Node *n = node(ps, N_ALLOC);
     expect(ps, T_ALLOC);
     expect(ps, T_LT);
-    n->a = parse_type(ps, 0);
+    n->a = parse_type(ps, 0, 1);
     expect(ps, T_GT);
     expect(ps, T_LPAREN);
     n->b = parse_expr(ps);
@@ -346,7 +346,7 @@ static Node *parse_postfix(Parser *ps)
  *
  *   static Node *parse_unary(Parser *ps);
  *
- * Parses negation, and a C-style cast, (u8)x, which means the same as x as u8. Both bind tighter than as, so -x as u8 is (-x) as u8. A parenthesis
+ * Parses negation, a dereference, *p or ptr p, an address, &x or adr x, and a C-style cast, (u8)x, which means the same as x as u8. Both bind tighter than as, so -x as u8 is (-x) as u8. A parenthesis
  * opens a cast only when a built-in type comes right after it, so (x) is still a grouping.
  *
  * Parameters
@@ -364,10 +364,19 @@ static Node *parse_unary(Parser *ps)
         n->a = parse_unary(ps);
         return n;
     }
+    if (at(ps, T_PTR) && ps->t[1].kind == T_TYPE) {
+        fail(ps, "a pointer's type is written after what it points to, as i64 ptr p or i64 *p, so not");
+    }
+    if (at(ps, T_STAR) || at(ps, T_PTR) || at(ps, T_AMP) || at(ps, T_ADR)) {
+        Node *n = node(ps, at(ps, T_STAR) || at(ps, T_PTR) ? N_DEREF : N_ADDR);
+        ps->t = ps->t + 1;
+        n->a = parse_unary(ps);
+        return n;
+    }
     if (at(ps, T_LPAREN) && ps->t[1].kind == T_TYPE) {
         Node *n = node(ps, N_CAST);
         ps->t = ps->t + 1;
-        n->b = parse_type(ps, 0);
+        n->b = parse_type(ps, 0, 0);
         expect(ps, T_RPAREN);
         n->a = parse_unary(ps);
         return n;
@@ -394,7 +403,7 @@ static Node *parse_cast(Parser *ps)
         Node *n = node(ps, N_CAST);
         ps->t = ps->t + 1;
         n->a = e;
-        n->b = parse_type(ps, 0);
+        n->b = parse_type(ps, 0, 0);
         e = n;
     }
     return e;
@@ -579,38 +588,37 @@ static Node *parse_expr(Parser *ps)
 
 /* parse_type
  *
- *   static Node *parse_type(Parser *ps, int allow_unsized);
+ *   static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer);
  *
- * Parses a type: a base type, or ptr<T>, then any number of array dimensions. Pointers take deliberate
- * syntax, so that nobody writes one by accident.
+ * Parses a type: a base type, then any number of array dimensions, then any number of * or ptr, which mean the same.
  *
  * Parameters
  *   ps            - the parser
- *   allow_unsized - 1 if [] is allowed, which only a borrow's parameter type or a pointer's target may have
+ *   allow_unsized - 1 if [] is allowed with no pointer after it, which only a borrow's parameter type may have
+ *   allow_pointer - 0 after as and in a cast, where a * is a multiplication, and there is no converting to a pointer
  *
  * Return value
- *   The N_TYPE node.
+ *   The N_TYPE node. A pointer's node has the text ptr, and what it points to in b.
  *
  * Errors
  *   A compile error if no type starts here, or for [] where it is not allowed.
  *
  * Example
- *   u8[H][W], read u8[] text, and ptr<u8[]>.
+ *   u8[H][W], read u8[] text, u8[] *buffer, Point ptr p.
  */
-static Node *parse_type(Parser *ps, int allow_unsized)
+static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer)
 {
     Node *n = node(ps, N_TYPE);
     Node **tail = &n->a;
+    int unsized = 0;
+    if (at(ps, T_PTR)) {
+        fail(ps, "a pointer's type is written after what it points to, as i64 ptr p or i64 *p, so not");
+    }
     if (!at_type(ps)) {
         fail(ps, "expected a type here, not");
     }
     n->text = ps->t->text;
     ps->t = ps->t + 1;
-    if (strcmp(n->text, "ptr") == 0) {
-        expect(ps, T_LT);
-        n->b = parse_type(ps, 1);
-        expect(ps, T_GT);
-    }
     if (at(ps, T_QUESTION)) {
         fail(ps, "there is no ? here: handle Undefined with is Undefined, else or skip, not");
     }
@@ -618,9 +626,7 @@ static Node *parse_type(Parser *ps, int allow_unsized)
         Node *d;
         ps->t = ps->t + 1;
         if (at(ps, T_RBRACKET)) {
-            if (!allow_unsized) {
-                fail(ps, "only a read or edit parameter or a ptr can leave an array's size out, so not here");
-            }
+            unsized = 1;
             d = node(ps, N_UNSIZED);
         } else {
             d = parse_expr(ps);
@@ -628,6 +634,19 @@ static Node *parse_type(Parser *ps, int allow_unsized)
         expect(ps, T_RBRACKET);
         *tail = d;
         tail = &d->next;
+    }
+    if (allow_pointer) {
+        while (at(ps, T_STAR) || at(ps, T_PTR)) {
+            Node *wrap = node(ps, N_TYPE);
+            wrap->text = "ptr";
+            wrap->b = n;
+            ps->t = ps->t + 1;
+            n = wrap;
+            unsized = 0;
+        }
+    }
+    if (unsized && !allow_unsized) {
+        fail(ps, "only a read or edit parameter or a pointer can leave an array's size out, so not before");
     }
     return n;
 }
@@ -827,7 +846,7 @@ static Node *parse_statement(Parser *ps)
     }
     if (at_type(ps)) {
         n = node(ps, N_VAR);
-        n->a = parse_type(ps, 0);
+        n->a = parse_type(ps, 0, 1);
         n->text = expect(ps, T_NAME)->text;
         if (accept(ps, T_ASSIGN)) {
             n->b = parse_expr(ps);
@@ -901,7 +920,7 @@ static Node *parse_params(Parser *ps)
         } else if (accept(ps, T_EDIT)) {
             p->flag = PASS_EDIT;
         }
-        p->a = parse_type(ps, p->flag != PASS_VALUE);
+        p->a = parse_type(ps, p->flag != PASS_VALUE, 1);
         p->text = expect(ps, T_NAME)->text;
         *tail = p;
         tail = &p->next;
@@ -961,7 +980,7 @@ static Node *parse_global(Parser *ps)
     while (!accept(ps, T_RBRACE)) {
         Node *g = node(ps, N_GVAR);
         refuse_marker(ps);
-        g->a = parse_type(ps, 0);
+        g->a = parse_type(ps, 0, 1);
         g->text = expect(ps, T_NAME)->text;
         if (accept(ps, T_ASSIGN)) {
             g->b = parse_expr(ps);
@@ -1002,7 +1021,7 @@ static Node *parse_struct(Parser *ps)
     expect(ps, T_LBRACE);
     while (!accept(ps, T_RBRACE)) {
         Node *f = node(ps, N_FIELD);
-        f->a = parse_type(ps, 0);
+        f->a = parse_type(ps, 0, 1);
         f->text = expect(ps, T_NAME)->text;
         expect(ps, T_SEMI);
         *tail = f;
@@ -1035,7 +1054,7 @@ static Node *parse_item(Parser *ps)
     if (at(ps, T_HOST)) {
         n = node(ps, N_HOST);
         ps->t = ps->t + 1;
-        n->a = parse_type(ps, 0);
+        n->a = parse_type(ps, 0, 1);
         n->text = expect(ps, T_NAME)->text;
         expect(ps, T_LPAREN);
         n->b = parse_params(ps);
@@ -1049,7 +1068,7 @@ static Node *parse_item(Parser *ps)
     }
     n = node(ps, N_FUNC);
     refuse_marker(ps);
-    n->a = parse_type(ps, 0);
+    n->a = parse_type(ps, 0, 1);
     n->text = expect(ps, T_NAME)->text;
     expect(ps, T_LPAREN);
     n->b = parse_params(ps);
@@ -1180,6 +1199,8 @@ void dump_node(const Node *n)
     case N_MEMBER: printf("(member "); dump_node(n->a); printf(" %s)", n->text); break;
     case N_CALL: printf("(call %s", n->text); dump_list(n->a); printf(")"); break;
     case N_CAST: printf("(as "); dump_node(n->a); printf(" "); dump_node(n->b); printf(")"); break;
+    case N_DEREF: printf("(deref "); dump_node(n->a); printf(")"); break;
+    case N_ADDR: printf("(addr "); dump_node(n->a); printf(")"); break;
     case N_ALLOC: printf("(alloc "); dump_node(n->a); printf(" "); dump_node(n->b); printf(")"); break;
     case N_IS_UNDEFINED: printf("(is-undefined "); dump_node(n->a); printf(")"); break;
     case N_IN: printf("(in "); dump_node(n->a); printf(" "); dump_node(n->b); printf(" "); dump_node(n->c); printf(")"); break;

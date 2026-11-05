@@ -16,6 +16,6 @@ Where a program starts, after the [global](global.md) block. It takes nothing an
 
 ```fahr
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```

@@ -19,7 +19,7 @@ The compiler's own functions are documented in [docs/internals](../internals/REA
 - [`void`](void.md)
 - [Arrays](arrays.md)
 - [`struct`](struct.md)
-- [`ptr`](ptr.md)
+- [Pointers: `*`, `&`, `ptr`, `adr`](ptr.md)
 
 ## Keywords and statements
 
@@ -29,7 +29,7 @@ The compiler's own functions are documented in [docs/internals](../internals/REA
 - [`if`, `else`](if.md)
 - [`while`](while.md)
 - [`for`](for.md)
-- [`return`](return.md)
+- [`ret`](ret.md)
 - [`break`](break.md)
 - [`continue`](continue.md)
 - [`skip`](skip.md)
@@ -76,6 +76,7 @@ The compiler's own functions are documented in [docs/internals](../internals/REA
 
 - [Operator precedence](operators.md)
 - [Proof](proof.md)
+- [Initial values](initial-values.md)
 - [Names](names.md)
 - [Literals](literals.md)
 - [Comments](comments.md)

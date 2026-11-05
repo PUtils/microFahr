@@ -1,6 +1,5 @@
 // The fire from rust_fire: https://github.com/vyavdoshenko/rust_fire
-// The sketch of what MicroFahr should look like, and its first comparison with Rust.
-// Needs a host with a display capability, which does not exist yet.
+// It compiles, but needs a host with a display capability to run, which does not exist yet.
 
 @WIDTH (320)
 @HEIGHT (200)
@@ -20,7 +19,7 @@ global {
 // which is what this wants. The top byte is the best one.
 u64 next_random() {
     seed = seed * 6364136223846793005 + 1442695040888963407;
-    return seed / 72057594037927936;
+    ret seed / 72057594037927936;
 }
 
 // Black to red to yellow to white, worked out once, with no floats.
@@ -86,5 +85,5 @@ i64 main() {
         draw();
         show_frame(frame);
     }
-    return 0;
+    ret 0;
 }

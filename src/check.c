@@ -23,6 +23,7 @@ typedef struct {
     const char *below;  /* the value is below this array's length */
     int read_only;
     int is_global;
+    int has_value;      /* something has been written to it on every path to here */
 } Var;
 
 /* What is known about an expression's value. */
@@ -652,7 +653,7 @@ static Var *find_var(Checker *c, const char *name)
  *   type - its type
  *
  * Return value
- *   The variable, with nothing proved.
+ *   The variable, with nothing proved, and counted as having a value, which a local declared with none then clears.
  *
  * Errors
  *   A compile error if the name is taken by a variable, a function or a struct, or if a function has too many variables.
@@ -676,6 +677,7 @@ static Var *add_var(Checker *c, const Node *n, const char *name, Type *type)
     v->name = name;
     v->type = type;
     v->proved = !can_be_undefined(type);
+    v->has_value = 1;
     return v;
 }
 
@@ -716,7 +718,7 @@ static void forget_var(Var *v)
  */
 static const char *root_name(const Node *n)
 {
-    while (n->kind == N_INDEX || n->kind == N_MEMBER) {
+    while (n->kind == N_INDEX || n->kind == N_MEMBER || n->kind == N_DEREF) {
         n = n->a;
     }
     return n->kind == N_NAME ? n->text : NULL;
@@ -970,7 +972,7 @@ static void learn_compare(Checker *c, const char *op, const Node *name, Node *ot
  *   None.
  *
  * Example
- *   After if (i in 0..W), i is in range inside the branch. After if (x is Undefined) { return 1; }, x is proved from there on.
+ *   After if (i in 0..W), i is in range inside the branch. After if (x is Undefined) { ret 1; }, x is proved from there on.
  */
 static void learn(Checker *c, Node *cond, int sense)
 {
@@ -1286,6 +1288,7 @@ static void check_arith(Checker *c, Node *n, Value *a, Value *b, Value *out)
 {
     char op = n->text[0];
     Type *t;
+    int b_big;
     if (a->type->kind == TY_LITERAL && b->type->kind == TY_LITERAL) {
         if (a->is_big || b->is_big) {
             err(c, n, "this constant arithmetic does not fit in 64 bits", NULL);
@@ -1306,6 +1309,7 @@ static void check_arith(Checker *c, Node *n, Value *a, Value *b, Value *out)
         n->type = &T_LITERAL;
         return;
     }
+    b_big = b->is_big;
     if (a->type->kind == TY_LITERAL || a->type->kind == TY_FLOAT_LITERAL) {
         adopt(c, n->a, a, b->type);
     } else {
@@ -1324,11 +1328,11 @@ static void check_arith(Checker *c, Node *n, Value *a, Value *b, Value *out)
         err(c, n, "this arithmetic needs numbers, not", type_name(t));
     }
     if (op == '/' || op == '%') {
-        if (!b->proved || !b->has_range || (b->lo <= 0 && b->hi >= 0)) {
+        if (!b_big && (!b->proved || !b->has_range || (b->lo <= 0 && b->hi >= 0))) {
             err(c, n->b, "this divisor is not proved to be non-zero: test it first", NULL);
         }
         value_of_type(out, t, a->proved);
-        if (a->proved && a->has_range && a->lo >= 0 && b->lo > 0) {
+        if (!b_big && a->proved && a->has_range && a->lo >= 0 && b->lo > 0) {
             out->has_range = 1;
             out->lo = op == '/' ? a->lo / b->hi : 0;
             out->hi = op == '/' ? a->hi / b->lo : (a->hi < b->hi - 1 ? a->hi : b->hi - 1);
@@ -1500,7 +1504,7 @@ static void check_cast(Checker *c, Node *n, Value *out)
  *   None. n->type is set.
  *
  * Errors
- *   A compile error for an unknown name, or anything the functions it calls refuse.
+ *   A compile error for an unknown name, a variable read before it has a value, or anything the functions it calls refuse.
  */
 static void check_expr(Checker *c, Node *n, Value *out)
 {
@@ -1543,6 +1547,9 @@ static void check_expr(Checker *c, Node *n, Value *out)
             char message[200];
             snprintf(message, sizeof message, "this name does not exist%s", strchr(n->text, '-') != NULL ? ", and a subtraction needs spaces around its -" : "");
             err(c, n, message, n->text);
+        }
+        if (!var->has_value) {
+            err(c, n, "this is used before it has a value on every path to here: give it one, like = 0", n->text);
         }
         out->type = var->type;
         out->proved = var->proved;
@@ -1606,6 +1613,30 @@ static void check_expr(Checker *c, Node *n, Value *out)
     case N_CAST:
         check_cast(c, n, out);
         return;
+    case N_DEREF:
+        check_expr(c, n->a, &v);
+        if (v.type->kind != TY_PTR) {
+            err(c, n->a, "only a pointer can be followed, not", type_name(v.type));
+        }
+        require_proved(c, n->a, &v, "as a pointer");
+        value_of_type(out, v.type->elem, 0);
+        n->type = v.type->elem;
+        return;
+    case N_ADDR: {
+        const char *root = root_name(n->a);
+        Var *owner = root != NULL ? find_var(c, root) : NULL;
+        if (n->a->kind != N_NAME && n->a->kind != N_INDEX && n->a->kind != N_MEMBER) {
+            err(c, n->a, "only something with a place in memory has an address", NULL);
+        }
+        if (owner == NULL || !owner->is_global) {
+            err(c, n->a, "only a global's address can be taken, as a local's would outlive it: use read or edit, not", root != NULL ? root : "this");
+        }
+        check_expr(c, n->a, &v);
+        out->type = new_type(TY_PTR, v.type, 0, NULL);
+        out->proved = 1;
+        n->type = out->type;
+        return;
+    }
     case N_ALLOC: {
         Type *elem = type_of(c, n->a);
         check_expr(c, n->b, &v);
@@ -1676,7 +1707,8 @@ static void check_block(Checker *c, Node *block)
  *
  *   static void check_handled_value(Checker *c, Node *stmt, Value *v, Type *want);
  *
- * Checks the value being given to a declaration or an assignment, with any else or skip after it. Either of those proves it.
+ * Checks the value being given to a declaration or an assignment, with any else or skip after it. Either of those proves it. An array or a struct can
+ * be given 0, which clears all of it.
  *
  * Parameters
  *   c    - the checker
@@ -1694,6 +1726,11 @@ static void check_block(Checker *c, Node *block)
 static void check_handled_value(Checker *c, Node *stmt, Value *v, Type *want)
 {
     check_expr(c, stmt->b, v);
+    if ((want->kind == TY_ARRAY || want->kind == TY_STRUCT) && stmt->b->kind == N_INT && stmt->b->value == 0) {
+        value_of_type(v, want, 1);
+        stmt->b->type = want;
+        return;
+    }
     adopt(c, stmt->b, v, want);
     if (stmt->b->type != NULL && (stmt->b->type->kind == TY_LITERAL || stmt->b->type->kind == TY_UNDEFINED)) {
         stmt->b->type = want;
@@ -1703,10 +1740,19 @@ static void check_handled_value(Checker *c, Node *stmt, Value *v, Type *want)
             err(c, stmt->b, "this can never be Undefined, so there is nothing to handle:", type_name(want));
         }
         if (stmt->c != NULL) {
-            if (!ends_flow(stmt->c)) {
-                err(c, stmt->c, "an else block has to leave, with return, break or continue", NULL);
+            Var *saved = malloc(sizeof(Var) * MAX_VARS);
+            int count = c->var_count;
+            if (saved == NULL) {
+                fprintf(stderr, "out of memory\n");
+                exit(1);
             }
+            if (!ends_flow(stmt->c)) {
+                err(c, stmt->c, "an else block has to leave, with ret, break or continue", NULL);
+            }
+            memcpy(saved, c->vars, (size_t)count * sizeof(Var));
             check_block(c, stmt->c);
+            memcpy(c->vars, saved, (size_t)count * sizeof(Var));
+            free(saved);
         } else if (!can_be_undefined(c->return_type)) {
             err(c, stmt->b, "skip gives Undefined to the caller, and this function returns", type_name(c->return_type));
         }
@@ -1738,6 +1784,7 @@ static void check_handled_value(Checker *c, Node *stmt, Value *v, Type *want)
 static void set_var(Checker *c, Var *var, const Value *v)
 {
     int i;
+    var->has_value = 1;
     var->proved = can_be_undefined(var->type) ? v->proved : 1;
     var->has_range = v->has_range;
     var->lo = v->lo;
@@ -1772,12 +1819,17 @@ static void check_assign(Checker *c, Node *n)
     Value v;
     const char *root;
     Var *owner;
-    if (n->a->kind != N_NAME && n->a->kind != N_INDEX && n->a->kind != N_MEMBER) {
+    if (n->a->kind != N_NAME && n->a->kind != N_INDEX && n->a->kind != N_MEMBER && n->a->kind != N_DEREF) {
         err(c, n->a, "this cannot be assigned to", NULL);
     }
     root = root_name(n->a);
     owner = root != NULL ? find_var(c, root) : NULL;
-    check_expr(c, n->a, &target);
+    if (n->a->kind == N_NAME && owner != NULL) {
+        target.type = owner->type;
+        n->a->type = owner->type;
+    } else {
+        check_expr(c, n->a, &target);
+    }
     if (owner != NULL && owner->read_only) {
         err(c, n->a, "this is read-only here", root);
     }
@@ -1845,7 +1897,8 @@ static void check_step(Checker *c, Node *n)
  *   static void check_if(Checker *c, Node *n);
  *
  * Checks an if. What the condition says holds inside each branch. Afterwards only what neither branch changed is kept, and if a branch always
- * leaves, what must be true to get past it holds from there on, which is how if (x is Undefined) { return 1; } proves x.
+ * leaves, what must be true to get past it holds from there on, which is how if (x is Undefined) { ret 1; } proves x. A variable has a value afterwards
+ * only if every way past the if gave it one.
  *
  * Parameters
  *   c - the checker
@@ -1862,6 +1915,9 @@ static void check_if(Checker *c, Node *n)
     Value cond;
     Var *saved = malloc(sizeof(Var) * MAX_VARS);
     int count;
+    int i;
+    int *then_vals;
+    int *else_vals;
     if (saved == NULL) {
         fprintf(stderr, "out of memory\n");
         exit(1);
@@ -1871,16 +1927,35 @@ static void check_if(Checker *c, Node *n)
         err(c, n->a, "a condition has to be bool, not", type_name(cond.type));
     }
     count = c->var_count;
+    then_vals = malloc(sizeof(int) * (size_t)(count + 1));
+    else_vals = malloc(sizeof(int) * (size_t)(count + 1));
+    if (then_vals == NULL || else_vals == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
     memcpy(saved, c->vars, (size_t)count * sizeof(Var));
     learn(c, n->a, 1);
     check_block(c, n->b);
+    for (i = 0; i < count; i = i + 1) {
+        then_vals[i] = c->vars[i].has_value || ends_flow(n->b);
+        else_vals[i] = saved[i].has_value;
+    }
     memcpy(c->vars, saved, (size_t)count * sizeof(Var));
     if (n->c != NULL) {
         learn(c, n->a, 0);
         check_statement(c, n->c);
+        for (i = 0; i < count; i = i + 1) {
+            else_vals[i] = c->vars[i].has_value || ends_flow(n->c);
+        }
         memcpy(c->vars, saved, (size_t)count * sizeof(Var));
     }
     forget_written(c, n);
+    /* A variable has a value afterwards only if every way past the if gave it one. */
+    for (i = 0; i < count; i = i + 1) {
+        c->vars[i].has_value = saved[i].has_value || (then_vals[i] && else_vals[i]);
+    }
+    free(then_vals);
+    free(else_vals);
     if (ends_flow(n->b)) {
         learn(c, n->a, 0);
     }
@@ -2038,8 +2113,10 @@ static void check_for(Checker *c, Node *n)
     if (n->a != NULL && n->a->kind == N_VAR) {
         Value start;
         Var *var;
-        check_expr(c, n->a->b, &start);
         var = find_var(c, n->a->text);
+        if (n->a->b != NULL) {
+            check_expr(c, n->a->b, &start);
+        }
         if (n->a->b != NULL && var != NULL && start.proved && start.has_range) {
             var->proved = 1;
             var->has_range = 1;
@@ -2074,7 +2151,7 @@ static void check_for(Checker *c, Node *n)
         memcpy(c->vars, saved, (size_t)inner * sizeof(Var));
         free(saved);
     }
-    if (n->c != NULL && !recognised) {
+    if (n->c != NULL) {
         check_statement(c, n->c);
     }
     c->var_count = count;
@@ -2161,14 +2238,14 @@ static void check_statement(Checker *c, Node *n)
         n->type = t;
         if (n->b != NULL) {
             check_handled_value(c, n, &v, t);
-        } else if (can_be_undefined(t)) {
-            /* No value yet, so nothing is proved until the first assignment. */
-            value_of_type(&v, t, 0);
-        } else {
-            value_of_type(&v, t, 1);
+            var = add_var(c, n, n->text, t);
+            set_var(c, var, &v);
+            return;
         }
+        /* No value yet, so reading it is a compile error until every path has written one. */
         var = add_var(c, n, n->text, t);
-        set_var(c, var, &v);
+        forget_var(var);
+        var->has_value = 0;
         return;
     }
     case N_ASSIGN:

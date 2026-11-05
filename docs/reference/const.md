@@ -11,7 +11,7 @@ Reserved. Not in MicroFahr, which has [labels](labels.md) for this, and may retu
 ```fahr-refused
 const i64 W = 1;
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

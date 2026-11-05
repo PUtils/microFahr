@@ -10,10 +10,10 @@ MicroFahr has no bitwise operators, and these are compile errors. Fahr adds them
 
 ```fahr-refused
 u64 f(u64 a) {
-    return a << 1;
+    ret a << 1;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

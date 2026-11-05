@@ -17,14 +17,14 @@ Calls a function, or groups an expression. Functions can call each other in any 
 
 ```fahr
 i64 twice(i64 a) {
-    return a * 2;
+    ret a * 2;
 }
 
 i64 f() {
-    return (twice(2) + 1) * 3;
+    ret (twice(2) + 1) * 3;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

@@ -16,10 +16,10 @@ Compares two values of the same type, giving a `bool`. Both sides have to be [pr
 
 ```fahr
 bool f(u8 a) {
-    return a <= 3;
+    ret a <= 3;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

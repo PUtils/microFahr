@@ -19,7 +19,7 @@ void set(edit u8[4] a) {
     a[0] = 1;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

@@ -16,10 +16,10 @@ The remainder after division, with the sign of `a`. The divisor has to be proved
 
 ```fahr
 u64 f(u64 a) {
-    return a % 10;
+    ret a % 10;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

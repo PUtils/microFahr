@@ -41,9 +41,9 @@ for (i64 i = 0; i < n; i++) {
 compile error otherwise. There are three ways to prove one:
 
 ```
-if (total is Undefined) { return -1; }   // proved from here on
+if (total is Undefined) { ret -1; }   // proved from here on
 
-i64 t = total else { return -1; };       // the same, without nesting
+i64 t = total else { ret -1; };       // the same, without nesting
 
 i64 t = total skip;                      // or give Undefined to the caller, which a config can forbid
 ```
@@ -87,9 +87,9 @@ for correct code, the program does not compile until the check is written out, w
 | Part | In | Out, until Fahr |
 |---|---|---|
 | Types | `i8` to `i64`, `u8` to `u64`, `f64`, `bool`, `void` | `f32`, a string type |
-| Data | Structs and fixed-size arrays, inline, as values. `ptr<T>` | Pointer arithmetic, casts between pointers and integers, unions |
+| Data | Structs and fixed-size arrays, inline, as values. `T *` | Pointer arithmetic, casts between pointers and integers, unions |
 | Functions | Values by default, borrows with `read` and `edit`. An unsized `read u8[]` borrow also carries its length | Generics, function pointers, closures |
-| Control | `if`, `while`, C-style `for`, `++` and `--`, `return`, `break`, `continue`, `else`, `skip` | `switch`, exceptions |
+| Control | `if`, `while`, C-style `for`, `++` and `--`, `ret`, `break`, `continue`, `else`, `skip` | `switch`, exceptions |
 | Constants | Labels | `const` |
 | Memory | Stack, globals, and `alloc` and `free` | Garbage collection, `defrag()`, arenas |
 | Outside | `host` declarations naming a capability | C functions, threads, SIMD |
@@ -111,29 +111,34 @@ low bits. To a signed type it gives `Undefined` if the value does not fit.
 ## Proposed: manual allocation
 
 ```
-ptr<u8[]> buffer = alloc<u8>(1024) else { return 1; };
+u8[] * buffer = alloc<u8>(1024) else { ret 1; };
 if (i in 0..buffer.len) {
     buffer[i] = 7;
 }
 free(buffer);
 ```
 
-`alloc<T>(count)` gives a `ptr<T[]>`, or `Undefined` if it fails, so there is no null. An array pointer knows its length. The allocator is ordinary MicroFahr, a
+`alloc<T>(count)` gives a `T[] *`, or `Undefined` if it fails, so there is no null. An array pointer knows its length. The allocator is ordinary MicroFahr, a
 free list in the program's own memory, at about 22 instructions per allocate and free by [the count](https://github.com/PUtils/nanoFahr/blob/main/docs/design/what-fahr-needs.md).
-There is no pointer arithmetic, and no casting to or from integers.
+There is no pointer arithmetic, and no casting to or from integers. Pointers are spelled as in C, with `*` and `&`, and `ptr` and `adr` mean the same. `&` only takes a global's address, as a local's could outlive it.
 
 **A dead pointer.** Fahr's design says using one gives `Undefined`, using a generation number in the pointer and the allocation. But a `u8` has no `Undefined` to
 give. So use the same rule as for array indexes, and make it a proof:
 
 ```
-ptr<Point> p = find_point();
-if (p is Undefined) { return 1; }   // this test compares the generation
+Point * p = find_point();
+if (p is Undefined) { ret 1; }   // this test compares the generation
 p.x = 1;                            // proved alive here
 p.y = 2;
 ```
 
 The generation is compared once, at the test, which costs 6 instructions, and not on every use. Anything that could free it, a call or a `free`, ends the proof.
 A loop over a pointer tests once, before it starts.
+
+## Initial values
+
+**Reading a variable with no value is a compile error.** It has a value once something has written it on every path there. A local array or struct has to be given
+its value whole, with `= 0` or another of the same type, as tracking elements is not possible in general. `= 0` costs clearing it. Globals start cleared, and so does `alloc`.
 
 ## Labels
 
@@ -164,10 +169,20 @@ Declaring anything with a label's name, whether a function, a variable, a struct
 **Registers.** `r0` returns, `r1` to `r5` are arguments, `r6` to `r11` are temporaries, `r12` holds constants, `r14` is the stack
 pointer and `r15` the return address.
 
-**Stack.** At the bottom of memory, growing down, so overflow traps `MemFault` with no check in the function. It
-[works today](https://github.com/PUtils/nanoFahr/blob/main/docs/design/what-fahr-needs.md).
+`r13` is scratch alongside `r12`. Past five words, arguments go on the stack.
 
-**Globals.** In memory above the stack, at fixed addresses. Constant initial values only.
+**Stack.** At the bottom of memory, growing down, so overflow traps `MemFault`. A function moves the stack pointer and then loads a byte from where it
+landed, one extra instruction: if the frame did not fit the subtraction has wrapped, and the load is out of bounds before anything is written. Without
+that load, a local high in a very large frame could wrap back into memory and be written. 256 KiB by default, `--stack BYTES` to change it.
+
+**Values.** In a register a value is a whole word, and `Undefined` is `-2^63` for every signed type, so `cadd` and friends spread it. A narrow signed
+type then checks the result's range, which also catches `Undefined`. In memory each width reserves its own lowest value, so a load and a store of a narrow
+signed value translate, at the cost of a branch. `i64` pays for none of it, apart from division, whose dividend has to be tested as the machine divides
+that word like any other.
+
+**Globals.** In memory above the stack, at fixed addresses. Constant initial values only. They and the strings are written by startup code, not the data
+section, because that loads at address 0, where the stack is. It is two instructions per four bytes of string, and a data section that could load elsewhere
+would remove it. A bigger table of strings is what would make that worthwhile.
 
 **A value bigger than a register** is passed by address, and a returned struct goes through a hidden address. Borrows are
 addresses, whose lifetime the compiler checks. An unsized array borrow takes two registers.
@@ -175,7 +190,14 @@ addresses, whose lifetime the compiler checks. An unsized array borrow takes two
 **Modules.** The compiler sets `f64` when a program uses a float. `nfas` already does this.
 
 **The first compiler is simple on purpose:** source to `.nfahr`, one pass over the tree, with the range tracking above and
-little else. It is a tool for finding out what is needed, not the final compiler.
+little else. Every local lives in memory and nothing is optimised: Life comes to 4,052 bytes against 1,020 by hand. It is a tool for finding out what is
+needed, not the final compiler.
+
+**How it is tested.** `tests/gen.py` compiles and runs programs through `nfas` and `nfrun`. Life has to match the hand-compiled version, and arithmetic,
+comparisons and conversions at the edges of every type have to match a Python model written from the reference. `tests/mutation.py` plants bugs in the
+generator to show those tests notice.
+
+**Not built yet:** `alloc` and `free`, which are a compile error for now, and more than one source file.
 
 ## Input, output and UI
 
@@ -246,11 +268,9 @@ settings are allowing unproved division, and forbidding `skip`. Its format is no
 
 ## Open questions
 
-1. **A variable with no value yet.** `u8[8] line;` on the stack could hold what an earlier call left. Either the compiler clears it, which costs time on large arrays, or reading one before writing it is a compile error, which is harder to prove for arrays. Not decided.
-
-2. **How `i8`, `i16` and `i32` are checked.** MicroFahr has all of `i8` to `i64`, and proves them out for Fahr, which goes from `i8` to
+1. **How `i8`, `i16` and `i32` are checked.** MicroFahr has all of `i8` to `i64`, and proves them out for Fahr, which goes from `i8` to
    `i256`. `cadd` covers 64 bits. Likely design: registers hold narrow values sign-extended, with `Undefined` as the 64-bit word. A checked
    operation is `cadd`, then a range test, which costs more than `i64`. In memory, each width reserves its own lowest value. Not measured.
-3. **Unsigned arithmetic wrapping silently.** Life's `n` and the fire's temperatures want it. But `u64` subtraction wrapping
+2. **Unsigned arithmetic wrapping silently.** Life's `n` and the fire's temperatures want it. But `u64` subtraction wrapping
    is a classic bug, and it has no `Undefined`. Is wrapping enough, or should there be a checked option?
-4. **Does `f64` need anything?** NaN already does `Undefined`'s job, so `f64` probably keeps its own rules.
+3. **Does `f64` need anything?** NaN already does `Undefined`'s job, so `f64` probably keeps its own rules.

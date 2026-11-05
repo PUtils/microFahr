@@ -15,8 +15,8 @@ BUGS = [
     ("index upper off by one", "idx.hi >= array->len", "idx.hi > array->len"),
     ("index lower ignored", "!idx.has_range || idx.lo < 0 || idx.hi", "!idx.has_range || idx.hi"),
     ("proof not required", "    if (!v->proved) {\n        char message[200];", "    if (0) {\n        char message[200];"),
-    ("divisor not checked", "if (!b->proved || !b->has_range || (b->lo <= 0 && b->hi >= 0)) {", "if (0) {"),
-    ("written variables kept after an if", "    forget_written(c, n);\n    if (ends_flow(n->b)) {", "    if (ends_flow(n->b)) {"),
+    ("divisor not checked", "if (!b_big && (!b->proved || !b->has_range || (b->lo <= 0 && b->hi >= 0))) {", "if (0) {"),
+    ("written variables kept after an if", "    forget_written(c, n);\n    /* A variable has a value afterwards", "    /* A variable has a value afterwards"),
     ("calls forget nothing", "    for (i = 0; i < c->var_count; i = i + 1) {\n        if (c->vars[i].is_global ||", "    for (i = 0; i < 0; i = i + 1) {\n        if (c->vars[i].is_global ||"),
     ("signed arithmetic always proved", "            value_of_type(out, t, 0);\n        }\n    }\n}", "            value_of_type(out, t, 1);\n        }\n    }\n}"),
     ("loop body may write its counter", "if (dir == 0 || writes_var(c, n->d, name)) {", "if (dir == 0) {"),
@@ -34,7 +34,39 @@ BUGS = [
     ("a comparison is not flipped", "sense ? FLIP[i][0] : FLIP[i][1]", "FLIP[i][0]"),
     ("the wrong array's length is accepted", "|| strcmp(idx.below, root) != 0 ", ""),
     ("free keeps the pointer proved", "        if (v != NULL) {\n            forget_var(v);\n        }\n        after_call(c);\n        return;", "        return;"),
+    ("reading with no value allowed", "if (!var->has_value) {", "if (0) {"),
+    ("one branch counts as every path", "(then_vals[i] && else_vals[i])", "(then_vals[i] || else_vals[i])"),
+    ("an else block counts as a value", "            memcpy(c->vars, saved, (size_t)count * sizeof(Var));\n            free(saved);\n        } else if", "            free(saved);\n        } else if"),
+    ("a local's address allowed", "if (owner == NULL || !owner->is_global) {", "if (owner == NULL) {"),
+    ("following an unproved pointer", "require_proved(c, n->a, &v, \"as a pointer\");\n        value_of_type(out, v.type->elem, 0);", "value_of_type(out, v.type->elem, 0);"),
     ("a skip anywhere", "} else if (!can_be_undefined(c->return_type)) {", "} else if (0) {"),
+]
+
+GEN_BUGS = [
+    ("signed add does not check", 'op == \'+\' ? "cadd"', 'op == \'+\' ? "add"'),
+    ("signed subtract does not check", 'op == \'-\' ? "csub"', 'op == \'-\' ? "sub"'),
+    ("signed multiply does not check", ': "cmul", a, a, b', ': "mul", a, a, b'),
+    ("narrow signed arithmetic does not fit", "        fit_signed(g, a, t);\n        return;\n    }\n    if (t->kind == TY_U8", "        return;\n    }\n    if (t->kind == TY_U8"),
+    ("narrow unsigned arithmetic does not wrap", "        wrap_unsigned(g, a, t);\n", ""),
+    ("a load keeps a narrow reserved value", "        undefined_word(g, reg);\n        place(g, done);\n    }\n}\n\n/* store_typed", "        place(g, done);\n    }\n}\n\n/* store_typed"),
+    ("a store loses Undefined", "        li(g, reg, lowest);\n", ""),
+    ("dividing Undefined gives a number", "            branch(g, 13, ok);\n            jump(g, done);\n            place(g, ok);\n            op3(g, op == '/'", "            jump(g, ok);\n            jump(g, done);\n            place(g, ok);\n            op3(g, op == '/'"),
+    ("signed compares as unsigned", 'is_float ? "flt" : is_signed_type(t) ? "slt" : "ltu"', 'is_float ? "flt" : "ltu"'),
+    ("a float's <= is a flipped less-than", '    } else if (is_float) {\n', '    } else if (0) {\n'),
+    ("and always runs its right side", "        branch(g, r, next);\n        jump(g, done);\n        place(g, next);\n        gen_expr(g, n->b, d, NULL);", "        place(g, next);\n        gen_expr(g, n->b, d, NULL);"),
+    ("or always runs its right side", "        gen_expr(g, n->a, d, NULL);\n        branch(g, r, done);\n", "        gen_expr(g, n->a, d, NULL);\n"),
+    ("a call loses the temporaries", "        mem(g, \"load64\", temp(i), 14, saved[i]);\n", ""),
+    ("the second value is lost when temporaries run out", "    mem(g, \"load64\", temp(d), 14, slot);\n    g->spill_top = g->spill_top - 1;\n    return DEEP_REG;", "    g->spill_top = g->spill_top - 1;\n    return DEEP_REG;"),
+    ("no stack check", "    mem(g, \"load8\", 12, 14, 0);\n", ""),
+    ("a struct by value is not copied", "            call_copy(g, temp(0), temp(1), size_of(g, p, p->type));\n", ""),
+    ("break goes to continue", "    g->break_label = done;\n", "    g->break_label = next;\n"),
+    ("a string runs off the end of memory", "(long long)(at + g.strings_len + 4)", "(long long)(at + g.strings_len)"),
+    ("u64 too large becomes a signed number", "            op3(g, \"slt\", 13, r, 12);\n            li(g, 12, 1);\n            op3(g, \"xor\", 13, 13, 12);\n            branch(g, 13, fits);\n", "            jump(g, fits);\n"),
+    ("large u64 goes to f64 as negative", "        if (from->kind == TY_U64) {\n            /* The top bit", "        if (0) {\n            /* The top bit"),
+    ("a saturated f64 is a number", "            branch(g, 13, done);\n            place(g, bad);\n", "            jump(g, done);\n            place(g, bad);\n"),
+    ("field offsets ignore alignment", "        off = (off + a - 1) / a * a;\n", ""),
+    ("arguments past the registers are not read", "                mem(g, \"load64\", 6, 14, g->frame + (int64_t)(word + i - ARG_REGS) * WORD);\n", ""),
+    ("in forgets its lower end", "    branch(g, r, next);\n    jump(g, done);\n    place(g, next);\n    gen_expr(g, n->c, d, t);", "    jump(g, next);\n    jump(g, done);\n    place(g, next);\n    gen_expr(g, n->c, d, t);"),
 ]
 
 
@@ -44,27 +76,29 @@ def main():
     work = os.path.join(scratch, "work")
     shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(root, work, ignore=shutil.ignore_patterns(".git", "build"))
-    if subprocess.run(["make", "test"], cwd=work, capture_output=True).returncode != 0:
+    env = dict(os.environ, NANOFAHR=os.environ.get("NANOFAHR", os.path.join(root, "..", "nanoFahr", "build")))
+    if subprocess.run(["make", "test"], cwd=work, env=env, capture_output=True).returncode != 0:
         print("FAIL baseline: the tests must pass first")
         return 1
-    path = os.path.join(work, "src", "check.c")
-    with open(path) as f:
-        source = f.read()
     survived = []
-    for name, old, new in BUGS:
-        if source.count(old) != 1:
-            print(f"FAIL {name}: its text appears {source.count(old)} times")
-            return 1
+    for file, bugs in (("check.c", BUGS), ("gen.c", GEN_BUGS)):
+        path = os.path.join(work, "src", file)
+        with open(path) as f:
+            source = f.read()
+        for name, old, new in bugs:
+            if source.count(old) != 1:
+                print(f"FAIL {name}: its text appears {source.count(old)} times")
+                return 1
+            with open(path, "w") as f:
+                f.write(source.replace(old, new))
+            if subprocess.run(["make", "test"], cwd=work, env=env, capture_output=True).returncode == 0:
+                survived.append(name)
         with open(path, "w") as f:
-            f.write(source.replace(old, new))
-        if subprocess.run(["make", "test"], cwd=work, capture_output=True).returncode == 0:
-            survived.append(name)
-    with open(path, "w") as f:
-        f.write(source)
-    if subprocess.run(["make", "test"], cwd=work, capture_output=True).returncode != 0:
+            f.write(source)
+    if subprocess.run(["make", "test"], cwd=work, env=env, capture_output=True).returncode != 0:
         print("FAIL control: the restored copy does not pass")
         return 1
-    print(f"{len(BUGS) - len(survived)} of {len(BUGS)} caught")
+    print(f"{len(BUGS) + len(GEN_BUGS) - len(survived)} of {len(BUGS) + len(GEN_BUGS)} caught")
     if survived:
         print("FAIL survived:\n  " + "\n  ".join(survived))
         return 1

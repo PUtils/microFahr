@@ -18,12 +18,12 @@ Proves a value by giving [Undefined](undefined.md) to the caller if it is. The a
 i64 f(i64 a) {
     i64 t = a + 1 skip;
     if (t < 3) {
-        return 1;
+        ret 1;
     }
-    return t;
+    ret t;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

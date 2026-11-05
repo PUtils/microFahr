@@ -25,7 +25,7 @@ void f(i64 i) {
     a[i] = 1;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

@@ -14,6 +14,8 @@ struct Name {
 
 Declares a group of named fields, held inline. A struct has to be declared before it is used as a type, and cannot hold itself by value, though it can hold a `ptr` to itself.
 
+A local struct has to be given a value before use, and `= 0` clears all of it.
+
 ## Example
 
 ```fahr
@@ -26,7 +28,7 @@ void f(edit Point p) {
     p.x = 1;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 

@@ -19,12 +19,12 @@ There are three ways to handle it: [is Undefined](is.md), `else`, and [skip](ski
 ```fahr
 i64 f(i64 a) {
     i64 t = a + 1 else {
-        return 0;
+        ret 0;
     };
-    return t;
+    ret t;
 }
 i64 main() {
-    return 0;
+    ret 0;
 }
 ```
 
