@@ -1,0 +1,910 @@
+/* The lexer: source text in, a list of tokens out. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "lex.h"
+
+#define MAX_LABELS 1024
+
+/* @NAME value: every later NAME is replaced by the tokens of value. */
+typedef struct {
+    const char *name;
+    Token *tokens;
+    int count;
+} Label;
+
+typedef struct {
+    const char *file;
+    const char *p;
+    int line;
+    int col;
+    TokenList out;
+    int room;
+    Label labels[MAX_LABELS];
+    int label_count;
+} Lexer;
+
+typedef struct {
+    const char *word;
+    TokenKind kind;
+} Keyword;
+
+static const Keyword KEYWORDS[] = {
+    {"const", T_CONST}, {"host", T_HOST}, {"global", T_GLOBAL}, {"struct", T_STRUCT}, {"ngc", T_NGC},
+    {"gc", T_GC}, {"read", T_READ}, {"edit", T_EDIT}, {"if", T_IF}, {"else", T_ELSE},
+    {"while", T_WHILE}, {"for", T_FOR}, {"in", T_IN}, {"return", T_RETURN},
+    {"break", T_BREAK}, {"continue", T_CONTINUE}, {"skip", T_SKIP}, {"as", T_AS}, {"is", T_IS},
+    {"and", T_AND}, {"or", T_OR}, {"not", T_NOT}, {"true", T_TRUE}, {"false", T_FALSE},
+    {"Undefined", T_UNDEFINED}, {"alloc", T_ALLOC}, {"ptr", T_TYPE}, {"i8", T_TYPE}, {"i16", T_TYPE}, {"i32", T_TYPE}, {"i64", T_TYPE},
+    {"u8", T_TYPE}, {"u16", T_TYPE}, {"u32", T_TYPE}, {"u64", T_TYPE}, {"f64", T_TYPE},
+    {"bool", T_TYPE}, {"void", T_TYPE},
+};
+
+/* Types whose width depends on the platform in C, refused with a message saying why. */
+static const char *const VAGUE_TYPES[] = {"int", "long", "short", "char", "unsigned", "signed", "float", "double"};
+
+/* mf_error
+ *
+ *   void mf_error(const char *file, int line, int col, const char *message, const char *detail);
+ *
+ * Reports a compile error and stops the compiler. There is no recovery, so a program has at most one
+ * error reported per run.
+ *
+ * Parameters
+ *   file    - the source file's name
+ *   line    - the line, from 1
+ *   col     - the column, from 1
+ *   message - what is wrong
+ *   detail  - the text it is about, shown in quotes, or NULL
+ *
+ * Return value
+ *   Does not return. The process exits with status 1.
+ */
+void mf_error(const char *file, int line, int col, const char *message, const char *detail)
+{
+    if (detail != NULL) {
+        fprintf(stderr, "%s:%d:%d: error: %s: '%s'\n", file, line, col, message, detail);
+    } else {
+        fprintf(stderr, "%s:%d:%d: error: %s\n", file, line, col, message);
+    }
+    exit(1);
+}
+
+/* lex_fail
+ *
+ *   static void lex_fail(const Lexer *lx, const char *message, const char *detail);
+ *
+ * Reports a compile error at the lexer's current position.
+ *
+ * Parameters
+ *   lx      - the lexer
+ *   message - what is wrong
+ *   detail  - the text it is about, or NULL
+ *
+ * Return value
+ *   Does not return.
+ */
+static void lex_fail(const Lexer *lx, const char *message, const char *detail)
+{
+    mf_error(lx->file, lx->line, lx->col, message, detail);
+}
+
+/* advance
+ *
+ *   static void advance(Lexer *lx);
+ *
+ * Moves past one character, keeping the line and column up to date.
+ *
+ * Parameters
+ *   lx - the lexer, which must not be at the end of the source
+ *
+ * Return value
+ *   None.
+ */
+static void advance(Lexer *lx)
+{
+    if (*lx->p == '\n') {
+        lx->line = lx->line + 1;
+        lx->col = 1;
+    } else {
+        lx->col = lx->col + 1;
+    }
+    lx->p = lx->p + 1;
+}
+
+/* copy_range
+ *
+ *   static char *copy_range(const char *start, size_t len);
+ *
+ * Copies part of the source into its own string, which lasts as long as the compiler runs.
+ *
+ * Parameters
+ *   start - the first character
+ *   len   - how many characters
+ *
+ * Return value
+ *   A new string, terminated by a zero byte.
+ *
+ * Errors
+ *   Exits with status 1 if out of memory.
+ */
+static char *copy_range(const char *start, size_t len)
+{
+    char *s = malloc(len + 1);
+    if (s == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
+    memcpy(s, start, len);
+    s[len] = 0;
+    return s;
+}
+
+/* push
+ *
+ *   static void push(Lexer *lx, const Token *t);
+ *
+ * Appends a token to the output, growing it as needed.
+ *
+ * Parameters
+ *   lx - the lexer
+ *   t  - the token, which is copied
+ *
+ * Return value
+ *   None.
+ *
+ * Errors
+ *   Exits with status 1 if out of memory.
+ */
+static void push(Lexer *lx, const Token *t)
+{
+    if (lx->out.count == lx->room) {
+        lx->room = lx->room == 0 ? 256 : lx->room * 2;
+        lx->out.items = realloc(lx->out.items, (size_t)lx->room * sizeof(Token));
+        if (lx->out.items == NULL) {
+            fprintf(stderr, "out of memory\n");
+            exit(1);
+        }
+    }
+    lx->out.items[lx->out.count] = *t;
+    lx->out.items[lx->out.count].label = NULL;
+    lx->out.count = lx->out.count + 1;
+}
+
+/* skip_space
+ *
+ *   static void skip_space(Lexer *lx);
+ *
+ * Moves past whitespace and comments, both // to the end of the line and block comments.
+ *
+ * Parameters
+ *   lx - the lexer
+ *
+ * Return value
+ *   None.
+ *
+ * Errors
+ *   A compile error if a block comment does not end.
+ */
+static void skip_space(Lexer *lx)
+{
+    for (;;) {
+        char c = *lx->p;
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            advance(lx);
+        } else if (c == '/' && lx->p[1] == '/') {
+            while (*lx->p != 0 && *lx->p != '\n') {
+                advance(lx);
+            }
+        } else if (c == '/' && lx->p[1] == '*') {
+            advance(lx);
+            advance(lx);
+            while (!(lx->p[0] == '*' && lx->p[1] == '/')) {
+                if (*lx->p == 0) {
+                    lex_fail(lx, "this comment does not end", NULL);
+                }
+                advance(lx);
+            }
+            advance(lx);
+            advance(lx);
+        } else {
+            return;
+        }
+    }
+}
+
+/* is_name_char
+ *
+ *   static int is_name_char(char c);
+ *
+ * Tests whether a character can appear in a name after its first character.
+ *
+ * Parameters
+ *   c - the character
+ *
+ * Return value
+ *   1 for a letter, a digit or an underscore, otherwise 0.
+ */
+static int is_name_char(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* scan_name
+ *
+ *   static void scan_name(Lexer *lx);
+ *
+ * Moves past a name: English letters, digits after the first character, _ and -. A - continues a name only when
+ * a letter or _ comes right after it, so x-1 is a subtraction, as is i--, while my-value is one name, and
+ * subtracting b from a is written a - b.
+ *
+ * Parameters
+ *   lx - the lexer, positioned on the name's first character
+ *
+ * Return value
+ *   None.
+ */
+static void scan_name(Lexer *lx)
+{
+    for (;;) {
+        char c = lx->p[0];
+        char after = lx->p[1];
+        int letter_after = (after >= 'a' && after <= 'z') || (after >= 'A' && after <= 'Z') || after == '_';
+        if (is_name_char(c) || (c == '-' && letter_after)) {
+            advance(lx);
+        } else {
+            return;
+        }
+    }
+}
+
+/* read_escape
+ *
+ *   static char read_escape(Lexer *lx);
+ *
+ * Reads the character after a backslash, in a character or string literal.
+ *
+ * Parameters
+ *   lx - the lexer, positioned on the character after the backslash
+ *
+ * Return value
+ *   The byte it stands for. One of \n \t \0 \\ \' \".
+ *
+ * Errors
+ *   A compile error for any other escape.
+ */
+static char read_escape(Lexer *lx)
+{
+    char c = *lx->p;
+    char out = 0;
+    switch (c) {
+    case 'n': out = '\n'; break;
+    case 't': out = '\t'; break;
+    case '0': out = 0; break;
+    case '\\': out = '\\'; break;
+    case '\'': out = '\''; break;
+    case '"': out = '"'; break;
+    default: lex_fail(lx, "this escape does not exist", NULL);
+    }
+    advance(lx);
+    return out;
+}
+
+/* lex_number
+ *
+ *   static void lex_number(Lexer *lx);
+ *
+ * Reads an integer, in decimal or with 0x, or a float, which has digits on both sides of its point. A
+ * float keeps its spelling, to be converted later. 0..9 is two integers and a range.
+ *
+ * Parameters
+ *   lx - the lexer, positioned on the first digit
+ *
+ * Return value
+ *   None. The token is appended to the output.
+ *
+ * Errors
+ *   A compile error for an integer above 2^64 - 1, or a number running straight into a name.
+ */
+static void lex_number(Lexer *lx)
+{
+    Token t;
+    const char *start = lx->p;
+    uint64_t v = 0;
+    int base = 10;
+    t.line = lx->line;
+    t.col = lx->col;
+    t.kind = T_INT;
+    if (lx->p[0] == '0' && lx->p[1] == 'x') {
+        base = 16;
+        advance(lx);
+        advance(lx);
+    }
+    for (;;) {
+        char c = *lx->p;
+        int d;
+        if (c >= '0' && c <= '9') {
+            d = c - '0';
+        } else if (base == 16 && c >= 'a' && c <= 'f') {
+            d = c - 'a' + 10;
+        } else if (base == 16 && c >= 'A' && c <= 'F') {
+            d = c - 'A' + 10;
+        } else {
+            break;
+        }
+        if (v > (UINT64_MAX - (uint64_t)d) / (uint64_t)base) {
+            lex_fail(lx, "this number does not fit in 64 bits", NULL);
+        }
+        v = v * (uint64_t)base + (uint64_t)d;
+        advance(lx);
+    }
+    if (base == 10 && lx->p[0] == '.' && lx->p[1] >= '0' && lx->p[1] <= '9') {
+        t.kind = T_FLOAT;
+        advance(lx);
+        while (*lx->p >= '0' && *lx->p <= '9') {
+            advance(lx);
+        }
+    }
+    if (is_name_char(*lx->p)) {
+        lex_fail(lx, "a number cannot run into a name", NULL);
+    }
+    t.value = v;
+    t.text = copy_range(start, (size_t)(lx->p - start));
+    push(lx, &t);
+}
+
+/* expand_label
+ *
+ *   static int expand_label(Lexer *lx, const Token *name);
+ *
+ * Replaces a name with its label's tokens, if it has one. The new tokens take the position of the name, so
+ * an error in them points at the use. The first of them remembers its label, so declaring that name can be
+ * refused, while a name inside a label's value can still be declared, as in @LOOP (for (i64 i = 0; i < 3; i++)).
+ *
+ * Parameters
+ *   lx   - the lexer
+ *   name - the T_NAME token just read
+ *
+ * Return value
+ *   1 if the name was a label and its tokens were appended, otherwise 0.
+ */
+static int expand_label(Lexer *lx, const Token *name)
+{
+    int i;
+    int k;
+    for (i = 0; i < lx->label_count; i = i + 1) {
+        const Label *l = &lx->labels[i];
+        if (strcmp(l->name, name->text) == 0) {
+            for (k = 0; k < l->count; k = k + 1) {
+                Token copy = l->tokens[k];
+                copy.line = name->line;
+                copy.col = name->col;
+                push(lx, &copy);
+                if (k == 0) {
+                    lx->out.items[lx->out.count - 1].label = l->name;
+                }
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* lex_name
+ *
+ *   static void lex_name(Lexer *lx);
+ *
+ * Reads a name, which may turn out to be a keyword or a type.
+ *
+ * Parameters
+ *   lx - the lexer, positioned on the first letter
+ *
+ * Return value
+ *   None. The token is appended to the output.
+ *
+ * Errors
+ *   A compile error for a type whose width C leaves to the platform, like long, since every integer type
+ *   here states its width.
+ *
+ * Notes
+ *   A name with a label is replaced by the label's tokens here, as soon as it is seen.
+ */
+static void lex_name(Lexer *lx)
+{
+    Token t;
+    const char *start = lx->p;
+    size_t i;
+    t.line = lx->line;
+    t.col = lx->col;
+    t.kind = T_NAME;
+    t.value = 0;
+    scan_name(lx);
+    t.text = copy_range(start, (size_t)(lx->p - start));
+    for (i = 0; i < sizeof(KEYWORDS) / sizeof(KEYWORDS[0]); i = i + 1) {
+        if (strcmp(t.text, KEYWORDS[i].word) == 0) {
+            t.kind = KEYWORDS[i].kind;
+        }
+    }
+    for (i = 0; i < sizeof(VAGUE_TYPES) / sizeof(VAGUE_TYPES[0]); i = i + 1) {
+        if (strcmp(t.text, VAGUE_TYPES[i]) == 0) {
+            mf_error(lx->file, t.line, t.col, "types state their width: use i32, i64, u8, f64 and so on, not", t.text);
+        }
+    }
+    if (t.kind == T_NAME && expand_label(lx, &t)) {
+        return;
+    }
+    push(lx, &t);
+}
+
+/* lex_char
+ *
+ *   static void lex_char(Lexer *lx);
+ *
+ * Reads a character literal, like '#' or '\n', whose value is the byte.
+ *
+ * Parameters
+ *   lx - the lexer, positioned on the opening quote
+ *
+ * Return value
+ *   None. The token is appended to the output.
+ *
+ * Errors
+ *   A compile error if it is empty, holds more than one byte, or does not end.
+ */
+static void lex_char(Lexer *lx)
+{
+    Token t;
+    t.line = lx->line;
+    t.col = lx->col;
+    t.kind = T_CHAR;
+    t.text = "";
+    advance(lx);
+    if (*lx->p == '\'' || *lx->p == '\n' || *lx->p == 0) {
+        lex_fail(lx, "a character literal holds one byte", NULL);
+    }
+    if (*lx->p == '\\') {
+        advance(lx);
+        t.value = (uint64_t)(unsigned char)read_escape(lx);
+    } else {
+        t.value = (uint64_t)(unsigned char)*lx->p;
+        advance(lx);
+    }
+    if (*lx->p != '\'') {
+        lex_fail(lx, "a character literal holds one byte", NULL);
+    }
+    advance(lx);
+    push(lx, &t);
+}
+
+/* lex_string
+ *
+ *   static void lex_string(Lexer *lx);
+ *
+ * Reads a string literal, with its escapes replaced by the bytes they stand for.
+ *
+ * Parameters
+ *   lx - the lexer, positioned on the opening quote
+ *
+ * Return value
+ *   None. The token is appended to the output, with its bytes in text and their count in value.
+ *
+ * Errors
+ *   A compile error if it does not end on the same line.
+ */
+static void lex_string(Lexer *lx)
+{
+    Token t;
+    const char *scan;
+    char *bytes;
+    size_t n = 0;
+    t.line = lx->line;
+    t.col = lx->col;
+    t.kind = T_STRING;
+    advance(lx);
+    scan = lx->p;
+    while (*scan != '"' && *scan != '\n' && *scan != 0) {
+        scan = scan + (*scan == '\\' && scan[1] != 0 ? 2 : 1);
+    }
+    bytes = copy_range(lx->p, (size_t)(scan - lx->p));
+    while (*lx->p != '"') {
+        if (*lx->p == '\n' || *lx->p == 0) {
+            lex_fail(lx, "this string does not end on its line", NULL);
+        }
+        if (*lx->p == '\\') {
+            advance(lx);
+            bytes[n] = read_escape(lx);
+        } else {
+            bytes[n] = *lx->p;
+            advance(lx);
+        }
+        n = n + 1;
+    }
+    bytes[n] = 0;
+    advance(lx);
+    t.text = bytes;
+    t.value = (uint64_t)n;
+    push(lx, &t);
+}
+
+/* lex_symbol
+ *
+ *   static void lex_symbol(Lexer *lx);
+ *
+ * Reads punctuation, taking the longest match, so <= is one token and not two.
+ *
+ * Parameters
+ *   lx - the lexer, positioned on the symbol
+ *
+ * Return value
+ *   None. The token is appended to the output.
+ *
+ * Errors
+ *   A compile error for a character that means nothing here.
+ */
+static void lex_symbol(Lexer *lx)
+{
+    static const struct { const char *s; TokenKind k; } TABLE[] = {
+        {"..", T_DOTDOT}, {"++", T_INC}, {"--", T_DEC}, {"==", T_EQ}, {"!=", T_NE}, {"<=", T_LE}, {">=", T_GE}, {"<<", T_SHL}, {">>", T_SHR},
+        {"(", T_LPAREN}, {")", T_RPAREN}, {"{", T_LBRACE}, {"}", T_RBRACE}, {"[", T_LBRACKET}, {"]", T_RBRACKET},
+        {",", T_COMMA}, {";", T_SEMI}, {".", T_DOT}, {"?", T_QUESTION}, {"=", T_ASSIGN}, {"<", T_LT}, {">", T_GT},
+        {"+", T_PLUS}, {"-", T_MINUS}, {"*", T_STAR}, {"/", T_SLASH}, {"%", T_PERCENT}, {"&", T_AMP},
+        {"|", T_PIPE}, {"!", T_BANG}, {"^", T_CARET},
+    };
+    size_t i;
+    for (i = 0; i < sizeof(TABLE) / sizeof(TABLE[0]); i = i + 1) {
+        size_t n = strlen(TABLE[i].s);
+        if (strncmp(lx->p, TABLE[i].s, n) == 0) {
+            Token t;
+            t.line = lx->line;
+            t.col = lx->col;
+            t.kind = TABLE[i].k;
+            t.text = TABLE[i].s;
+            t.value = 0;
+            advance(lx);
+            if (n == 2) {
+                advance(lx);
+            }
+            push(lx, &t);
+            return;
+        }
+    }
+    {
+        char one[2];
+        one[0] = *lx->p;
+        one[1] = 0;
+        lex_fail(lx, "this character means nothing here", one);
+    }
+}
+
+/* lex_one
+ *
+ *   static void lex_one(Lexer *lx);
+ *
+ * Reads one token, whatever kind it is.
+ *
+ * Parameters
+ *   lx - the lexer, positioned on the token's first character
+ *
+ * Return value
+ *   None. The token is appended to the output, or a label's tokens are.
+ *
+ * Errors
+ *   A compile error for a byte outside ASCII, as code and names use English letters. Comments and strings may
+ *   hold anything.
+ */
+static void lex_one(Lexer *lx)
+{
+    char c = *lx->p;
+    if ((unsigned char)c >= 128) {
+        lex_fail(lx, "names use English letters, digits, _ and -, and nothing else", NULL);
+    }
+    if (c >= '0' && c <= '9') {
+        lex_number(lx);
+    } else if (is_name_char(c)) {
+        lex_name(lx);
+    } else if (c == '\'') {
+        lex_char(lx);
+    } else if (c == '"') {
+        lex_string(lx);
+    } else {
+        lex_symbol(lx);
+    }
+}
+
+/* check_label_name
+ *
+ *   static void check_label_name(const Lexer *lx, const char *name);
+ *
+ * Refuses a label name that would break the language. A label replaces every later use of its name, so one
+ * named if or i64 would make the language unusable. A name already used earlier in the file is refused too,
+ * as its earlier uses would silently mean something else.
+ *
+ * Parameters
+ *   lx   - the lexer
+ *   name - the proposed name
+ *
+ * Return value
+ *   None.
+ *
+ * Errors
+ *   A compile error for a keyword, a type, free, a label that already exists, or a name already used.
+ *   A later declaration using the name is refused by the parser, as the name is then no longer a name.
+ */
+static void check_label_name(const Lexer *lx, const char *name)
+{
+    size_t i;
+    int k;
+    for (i = 0; i < sizeof(KEYWORDS) / sizeof(KEYWORDS[0]); i = i + 1) {
+        if (strcmp(name, KEYWORDS[i].word) == 0) {
+            lex_fail(lx, "a label cannot take the name of part of the language", name);
+        }
+    }
+    for (i = 0; i < sizeof(VAGUE_TYPES) / sizeof(VAGUE_TYPES[0]); i = i + 1) {
+        if (strcmp(name, VAGUE_TYPES[i]) == 0) {
+            lex_fail(lx, "a label cannot take the name of part of the language", name);
+        }
+    }
+    if (strcmp(name, "free") == 0) {
+        lex_fail(lx, "a label cannot take the name of part of the language", name);
+    }
+    for (k = 0; k < lx->label_count; k = k + 1) {
+        if (strcmp(lx->labels[k].name, name) == 0) {
+            lex_fail(lx, "this label already exists", name);
+        }
+    }
+    for (k = 0; k < lx->out.count; k = k + 1) {
+        if (lx->out.items[k].kind == T_NAME && strcmp(lx->out.items[k].text, name) == 0) {
+            lex_fail(lx, "this name is already used above, so a label would change what only later uses mean", name);
+        }
+    }
+    for (k = 0; k < lx->label_count; k = k + 1) {
+        int m;
+        for (m = 0; m < lx->labels[k].count; m = m + 1) {
+            const Token *used = &lx->labels[k].tokens[m];
+            if (used->kind == T_NAME && strcmp(used->text, name) == 0) {
+                lex_fail(lx, "this name is already used above, so a label would change what only later uses mean", name);
+            }
+        }
+    }
+}
+
+/* value_is_expression
+ *
+ *   static int value_is_expression(const Token *tokens, int count);
+ *
+ * Decides whether a label's value stands for a value, so that it stays grouped wherever it is used, or for
+ * code, which is used exactly as written. Code starts with a keyword, a type or a brace, or holds an = or a ;
+ * at its top level.
+ *
+ * Parameters
+ *   tokens - the tokens between the value's parentheses
+ *   count  - how many
+ *
+ * Return value
+ *   1 for an expression, 0 for code or for nothing at all.
+ */
+static int value_is_expression(const Token *tokens, int count)
+{
+    int depth = 0;
+    int i;
+    if (count == 0) {
+        return 0;
+    }
+    switch (tokens[0].kind) {
+    case T_FOR: case T_WHILE: case T_IF: case T_ELSE: case T_RETURN: case T_BREAK: case T_CONTINUE:
+    case T_SKIP: case T_TYPE: case T_LBRACE: case T_STRUCT: case T_GLOBAL: case T_HOST:
+        return 0;
+    default:
+        break;
+    }
+    for (i = 0; i < count; i = i + 1) {
+        TokenKind k = tokens[i].kind;
+        if (k == T_LPAREN || k == T_LBRACKET || k == T_LBRACE) {
+            depth = depth + 1;
+        } else if (k == T_RPAREN || k == T_RBRACKET || k == T_RBRACE) {
+            depth = depth - 1;
+        } else if (depth == 0 && (k == T_ASSIGN || k == T_SEMI)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* lex_label
+ *
+ *   static void lex_label(Lexer *lx);
+ *
+ * Reads a label definition, the analog of C's #define: @NAME, then its value in parentheses, which can be a
+ * number, an expression or any code, and can span lines. A label takes no arguments. Labels used in the value
+ * are replaced when it is defined, so a label cannot refer to itself or to a later one.
+ *
+ * Parameters
+ *   lx - the lexer, positioned on the @
+ *
+ * Return value
+ *   None. The label is recorded, and nothing is appended to the output.
+ *
+ * Errors
+ *   A compile error if @ does not start its line, if it has no name, if the name is refused by
+ *   check_label_name, if the value has no parentheses or they do not close, if anything follows them on the
+ *   line, or if there are more than MAX_LABELS labels.
+ *
+ * Notes
+ *   This replaces tokens, not text, so a label cannot paste part of a word. A value that is an expression keeps
+ *   its parentheses, so after @SUM (1 + 2), SUM * 3 is 9, avoiding the trap in C. Code loses them. See
+ *   value_is_expression.
+ *
+ * Example
+ *   @WIDTH (320)
+ *   @AREA (WIDTH * 200)
+ *   @THREE_TIMES (for (i64 i = 0; i < 3; i++))
+ *   THREE_TIMES { print(line); }
+ */
+static void lex_label(Lexer *lx)
+{
+    const char *start;
+    char *name;
+    int first = lx->out.count;
+    int depth = 1;
+    int scanned;
+    int size;
+    int keep;
+    Label *l;
+    if (first > 0 && lx->out.items[first - 1].line == lx->line) {
+        lex_fail(lx, "a label definition starts its own line", NULL);
+    }
+    advance(lx);
+    start = lx->p;
+    scan_name(lx);
+    if (lx->p == start || (*start >= '0' && *start <= '9')) {
+        lex_fail(lx, "expected a label's name after @", NULL);
+    }
+    name = copy_range(start, (size_t)(lx->p - start));
+    check_label_name(lx, name);
+    if (lx->label_count == MAX_LABELS) {
+        lex_fail(lx, "too many labels", NULL);
+    }
+    skip_space(lx);
+    if (*lx->p != '(') {
+        lex_fail(lx, "a label's value goes in parentheses", name);
+    }
+    advance(lx);
+    scanned = first;
+    while (depth > 0) {
+        skip_space(lx);
+        if (*lx->p == 0) {
+            lex_fail(lx, "this label's value does not end", name);
+        }
+        lex_one(lx);
+        while (scanned < lx->out.count) {
+            TokenKind k = lx->out.items[scanned].kind;
+            if (k == T_LPAREN) {
+                depth = depth + 1;
+            } else if (k == T_RPAREN) {
+                depth = depth - 1;
+            }
+            scanned = scanned + 1;
+        }
+    }
+    while (*lx->p == ' ' || *lx->p == '\t' || *lx->p == '\r') {
+        advance(lx);
+    }
+    if (*lx->p != '\n' && *lx->p != 0 && !(lx->p[0] == '/' && lx->p[1] == '/')) {
+        lex_fail(lx, "nothing can follow a label's value on its line", name);
+    }
+    size = lx->out.count - first - 1;
+    keep = value_is_expression(lx->out.items + first, size) ? 2 : 0;
+    l = &lx->labels[lx->label_count];
+    l->name = name;
+    l->count = size + keep;
+    l->tokens = malloc((size_t)(size + keep + 1) * sizeof(Token));
+    if (l->tokens == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
+    if (keep != 0) {
+        Token open;
+        open.kind = T_LPAREN;
+        open.line = lx->line;
+        open.col = lx->col;
+        open.text = "(";
+        open.value = 0;
+        open.label = NULL;
+        l->tokens[0] = open;
+        l->tokens[size + 1] = lx->out.items[first + size];
+    }
+    if (size > 0) {
+        memcpy(l->tokens + (keep != 0 ? 1 : 0), lx->out.items + first, (size_t)size * sizeof(Token));
+    }
+    lx->out.count = first;
+    lx->label_count = lx->label_count + 1;
+}
+
+/* lex_source
+ *
+ *   void lex_source(const char *file, const char *src, TokenList *out);
+ *
+ * Turns source text into tokens. Whitespace and comments are dropped. The list always ends with T_EOF.
+ *
+ * Parameters
+ *   file - the file's name, for error messages
+ *   src  - the source, terminated by a zero byte
+ *   out  - receives the tokens, which last as long as the compiler runs
+ *
+ * Return value
+ *   None.
+ *
+ * Errors
+ *   A compile error for anything the lexer refuses. See lex_number, lex_name, lex_char, lex_string,
+ *   lex_symbol, lex_label and skip_space.
+ *
+ * Example
+ *   lex_source("a.fahr", "i64 x = 0..3;", &tokens) gives i64, x, =, 0, .., 3, ;, and T_EOF.
+ */
+void lex_source(const char *file, const char *src, TokenList *out)
+{
+    static Lexer lx;
+    Token end;
+    lx.file = file;
+    lx.p = src;
+    lx.line = 1;
+    lx.col = 1;
+    lx.out.items = NULL;
+    lx.out.count = 0;
+    lx.room = 0;
+    lx.label_count = 0;
+    for (;;) {
+        skip_space(&lx);
+        if (*lx.p == 0) {
+            break;
+        }
+        if (*lx.p == '@') {
+            lex_label(&lx);
+        } else {
+            lex_one(&lx);
+        }
+    }
+    end.kind = T_EOF;
+    end.line = lx.line;
+    end.col = lx.col;
+    end.text = "end of file";
+    end.value = 0;
+    push(&lx, &end);
+    *out = lx.out;
+}
+
+/* token_name
+ *
+ *   const char *token_name(TokenKind kind);
+ *
+ * Gives a token kind's name, for error messages that say what was expected.
+ *
+ * Parameters
+ *   kind - the kind
+ *
+ * Return value
+ *   The spelling for a fixed token, like "{", and a description otherwise, like "a name".
+ */
+const char *token_name(TokenKind kind)
+{
+    switch (kind) {
+    case T_NAME: return "a name";
+    case T_INT: return "a number";
+    case T_LPAREN: return "(";
+    case T_RPAREN: return ")";
+    case T_LBRACE: return "{";
+    case T_RBRACE: return "}";
+    case T_LBRACKET: return "[";
+    case T_RBRACKET: return "]";
+    case T_SEMI: return ";";
+    case T_COMMA: return ",";
+    case T_ASSIGN: return "=";
+    case T_DOTDOT: return "..";
+    case T_IN: return "in";
+    case T_UNDEFINED: return "Undefined";
+    case T_LT: return "<";
+    case T_GT: return ">";
+    case T_EOF: return "the end of the file";
+    default: return "something else";
+    }
+}

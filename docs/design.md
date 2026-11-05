@@ -1,92 +1,163 @@
 # MicroFahr
 
-**Status: a first draft, for discussion. Nothing is built.** The syntax is illustrative. Decisions already
-made are marked, and the rest are proposals.
+**Status: a sketch, for discussion. Nothing is built.** Two programs were written first, and the language was
+worked out from what they asked for: [Life](../examples/life.fahr) and [the fire](../examples/fire.fahr). Life was
+also [compiled by hand](../examples/life.nfahr), run on nanoFahr, and matched an independent simulation: all four
+generations, exit code 5.
 
-MicroFahr is the first thin slice of [Fahr](https://github.com/PUtils/nanoFahr/blob/main/docs/roadmap.md): a small language, compiled to `.nfahr`, to find out what real
-code needs. Everything valid in MicroFahr should stay valid in Fahr.
+MicroFahr is the first thin slice of [Fahr](https://github.com/PUtils/nanoFahr/blob/main/docs/roadmap.md): a small language,
+compiled to `.nfahr`, to find out what real code needs. Everything valid in MicroFahr should stay valid in Fahr.
+
+**A minimal core, like a smaller C.** Memory is managed by hand, and `gc` and `ngc` are not written: they wait for Fahr. No threads.
+No C functions, which also wait for Fahr. Linking stays simple. It does need input and output, and a rudimentary UI, so that it can run real small programs.
 
 ## Decided
 
-- **The compiler is written in C and built with CompCert,** which removes the trusting-trust gap the rest
-  of the project closes. It is not verified itself at first. A bug makes a wrong program, not an escape.
+- **The compiler is written in C and built with CompCert,** which closes the trusting-trust gap the rest of the
+  project closes. It is not verified itself at first. A bug makes a wrong program, not an escape.
 - **`Undefined` is a reserved value,** as NaN and infinity are for floats, with `cadd`, `csub` and `cmul` in nanoFahr.
-- **MicroFahr is its own repository,** tagged separately from nanoFahr.
-- **First programs:** Conway's Game of Life, then [`rust_fire`](https://github.com/vyavdoshenko/rust_fire),
-  which also gives a direct comparison with Rust on the same program.
-- **Every function is marked,** and unmarked is a compile error. MicroFahr has only `ngc`.
+- **First programs:** Conway's Game of Life, then [`rust_fire`](https://github.com/vyavdoshenko/rust_fire), which also gives a
+  direct comparison with Rust on the same program.
+- **Manual allocation only,** with `gc` and `ngc` hidden until Fahr. Fahr will require them, so a function moving to Fahr gains a marker.
 - **`global { }` once per project,** in any file, run first, top to bottom. Integer types state their width.
+- **Its own repository,** tagged separately from nanoFahr.
+- **An array index not proved in range is a compile error.**
+
+## Proposed: handling Undefined
+
+A signed integer or a pointer can hold `Undefined`, and **the compiler tracks what is proved through the code**, with no marker in the types. There is no
+runtime tag either, since `Undefined` is a reserved value. Unsigned types wrap, and have no `Undefined`.
+
+**Signed arithmetic spreads it,** using `cadd`, `csub` and `cmul`, with no check and no branch:
+
+```
+i64 total = 0;
+for (i64 i = 0; i < n; i++) {
+    total = total + values[i];
+}
+```
+
+**A value has to be proved before it is used.** A condition, an array index and a host call's argument all need a value that is not `Undefined`, and it is a
+compile error otherwise. There are three ways to prove one:
+
+```
+if (total is Undefined) { return -1; }   // proved from here on
+
+i64 t = total else { return -1; };       // the same, without nesting
+
+i64 t = total skip;                      // or give Undefined to the caller, which a config can forbid
+```
+
+That is what "Fahr forces you to handle it" means here, and the cost is one test, where the value is used, rather than one per operation.
+
+**What counts as proved:** a literal, a value after one of those tests, a counter in a loop the compiler recognises, and arithmetic on proved values when
+their ranges show it cannot overflow. **What does not:** a function's parameters and results, and signed array elements and struct fields, since any of them could hold
+`Undefined`. So a function that uses a parameter in a condition has to test it first. A signature does not say whether a value is proved.
+
+## Proposed: loops carry ranges
+
+Loops are C-style, and the compiler recognises the common shape. Life's neighbours made this necessary:
+
+```
+for (i64 y = 1; y < H - 1; y++) {
+    for (i64 x = 1; x < W - 1; x++) {
+        u8 n = from[y - 1][x - 1] + from[y - 1][x] + ...
+```
+
+Without it, `y - 1` would not be proved, and every neighbour would need handling. For `for (T i = a; i < b; i++)`, with constants or already-proved
+bounds, and with `i` not changed in the body, the compiler knows the range of `i`, tracks it through `+`, `-` and `*` with constants, and so
+knows `y - 1` is a number inside the array, with **no overflow check and no bounds check**. The same goes for counting down, with `i >= a` and `i--`.
+Any other `for` is allowed and works, but proves nothing about `i`, so its uses have to be handled. This belongs in the first compiler.
+
+**An index the compiler cannot prove in range is a compile error.** There is no hidden check, and no surprise stop at
+runtime. When an index really does depend on data, the programmer writes the test, and the compiler learns the range from it:
+
+```
+i64 i = next_index();
+if (i in 0..W) {
+    line[i] = '#';    // proved here
+}
+```
+
+So the first compiler's range tracking also has to learn from conditions, not only from loops. Where it is not clever enough
+for correct code, the program does not compile until the check is written out, which is the intended trade.
 
 ## The language
 
-```
-struct Point {
-    i64 x;
-    i64 y;
-}
-
-global {
-    ngc i64 width = 320;
-}
-
-ngc i64 add(read Point p) {
-    return p.x + p.y;
-}
-
-ngc void move(edit Point p, i64 dx) {
-    p.x = p.x + dx;
-}
-
-ngc i64 main() {
-    u8[256] table;
-    i64 sum = 0;
-    for (i64 i = 0; i < 256; i = i + 1) {
-        sum = sum + table[i];
-    }
-    if (sum is Undefined) {
-        return 1;
-    }
-    return sum;
-}
-```
-
 | Part | In | Out, until Fahr |
 |---|---|---|
-| Types | `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f64`, `bool`, `void` | `f32`, strings as a type |
-| Data | Structs and fixed-size arrays, inline, as values | Pointers, slices, unions |
-| Functions | Values by default, borrows with `read` and `edit` | Generics, function pointers, closures |
-| Control | `if`, `while`, `for`, `return`, `break`, `continue` | `switch`, exceptions |
-| Memory | Stack and globals only | `gc`, heap, `defrag()`, arenas |
-| Outside | Host calls through capabilities | C libraries, threads, SIMD |
+| Types | `i8` to `i64`, `u8` to `u64`, `f64`, `bool`, `void` | `f32`, a string type |
+| Data | Structs and fixed-size arrays, inline, as values. `ptr<T>` | Pointer arithmetic, casts between pointers and integers, unions |
+| Functions | Values by default, borrows with `read` and `edit`. An unsized `read u8[]` borrow also carries its length | Generics, function pointers, closures |
+| Control | `if`, `while`, C-style `for`, `++` and `--`, `return`, `break`, `continue`, `else`, `skip` | `switch`, exceptions |
+| Constants | Labels | `const` |
+| Memory | Stack, globals, and `alloc` and `free` | Garbage collection, `defrag()`, arenas |
+| Outside | `host` declarations naming a capability | C functions, threads, SIMD |
 
-No heap means no pointers are needed yet, and neither are generations. That removes the largest open questions
-from this slice, which is the point of it.
+**Names** use English letters, digits after the first character, `_` and `-`, and anything else is a compile error. A `-` continues a name only when a
+letter or `_` comes right after it, so `x-1` is a subtraction and `my-value` is one name, and `a - b` needs its spaces.
 
-## `Undefined` as a reserved value
+**Conditions** have two spellings, `or` `and` `not`, and `|` `&` `!`, which mean the same. There are no bitwise operators, so no `^`, `<<` or `>>`.
+Fahr adds implication and equivalence, `=>` and `<=>`.
 
-**The value.** For `i64`, the reserved value is -2^63, which leaves a symmetric range, so negating never
-overflows. `i32` reserves -2^31, and `i16` and `i8` likewise.
+**`++` and `--` are statements,** before or after the name, and not part of an expression, so `a[i++] = i++` is never a question. On a signed variable they
+follow the same rule as any addition: the result is not proved, unless the compiler knows the range, as in a `for`.
 
-**Unsigned types have no spare value** unless one is given up. `u8` needs all 256 for bytes and pixels, and
-`rust_fire`'s temperatures use them. **Proposal: unsigned types wrap, and have no `Undefined`,** as they are for
-bytes, hashes and addresses. Signed types are the checked ones.
+**No implicit conversions.** `as` is always written, as the fire's `heat[y][x] as u16` shows. To an unsigned type it keeps the
+low bits. To a signed type it gives `Undefined` if the value does not fit.
 
-**One reason, not three.** A rational can say why, because it has a free pattern. A reserved integer holds only
-the fact.
+**Words, not symbols, for `and`, `or` and `not`,** and conditions must be `bool`, so `if (n)` is an error.
 
-**The instructions.** `cadd`, `csub` and `cmul` give the result, or `Undefined` if an input already is it or the result
-does not fit, so a checked operation is one instruction with no branch, and `Undefined` spreads as NaN does. Plain `add`
-keeps wrapping, for hashes and addresses. They cover 64 bits. `i32` still needs a design: either a width in the instruction,
-or holding `Undefined` as the 64-bit word in registers and checking the range on the way down to 32 bits.
-
-**Handling.** The compiler knows statically which expressions can be `Undefined`, and refuses to let one reach an output,
-an array index or a condition unchecked. `x is Undefined` is the test. A short early exit keeps this from nesting:
+## Proposed: manual allocation
 
 ```
-i64 v = parse(s) else { return 0; }
+ptr<u8[]> buffer = alloc<u8>(1024) else { return 1; };
+if (i in 0..buffer.len) {
+    buffer[i] = 7;
+}
+free(buffer);
 ```
 
-`skip` is the short form, which a config can forbid.
+`alloc<T>(count)` gives a `ptr<T[]>`, or `Undefined` if it fails, so there is no null. An array pointer knows its length. The allocator is ordinary MicroFahr, a
+free list in the program's own memory, at about 22 instructions per allocate and free by [the count](https://github.com/PUtils/nanoFahr/blob/main/docs/design/what-fahr-needs.md).
+There is no pointer arithmetic, and no casting to or from integers.
+
+**A dead pointer.** Fahr's design says using one gives `Undefined`, using a generation number in the pointer and the allocation. But a `u8` has no `Undefined` to
+give. So use the same rule as for array indexes, and make it a proof:
+
+```
+ptr<Point> p = find_point();
+if (p is Undefined) { return 1; }   // this test compares the generation
+p.x = 1;                            // proved alive here
+p.y = 2;
+```
+
+The generation is compared once, at the test, which costs 6 instructions, and not on every use. Anything that could free it, a call or a `free`, ends the proof.
+A loop over a pointer tests once, before it starts.
+
+## Labels
+
+A label is the analog of C's `#define`: `@NAME`, then its value in parentheses, and every later `NAME` is replaced by it as soon as the
+compiler sees it. The value can be a number, an expression or any code, and can span lines. There is no `const`, which may return in Fahr.
+
+```
+@WIDTH (320)
+@AREA (WIDTH * 200)
+@THREE_TIMES (for (i64 i = 0; i < 3; i++))
+
+THREE_TIMES {
+    print(line);
+}
+```
+
+A label takes no arguments, and it replaces tokens, not text, so it cannot paste part of a word.
+
+**The parentheses remove C's trap.** A value that is an expression stays grouped, so after `@SUM (1 + 2)`, `SUM * 3` is 9. A value that is code is
+used as written, without them. Code means it starts with a keyword, a type or a brace, or holds an `=` or a `;` at its top level.
+
+**A label cannot break the language.** It cannot take the name of a keyword, a type or `free`, and C's `int` and friends are refused too, so
+there is no `@if (1)`. It cannot be redefined, and a name already used above it is refused, since a label would change only its later uses.
+Declaring anything with a label's name, whether a function, a variable, a struct or `main`, is a compile error naming the label.
 
 ## How it compiles
 
@@ -96,39 +167,88 @@ pointer and `r15` the return address.
 **Stack.** At the bottom of memory, growing down, so overflow traps `MemFault` with no check in the function. It
 [works today](https://github.com/PUtils/nanoFahr/blob/main/docs/design/what-fahr-needs.md).
 
-**Globals.** In the data section, at fixed addresses. Constant initial values only.
+**Globals.** In memory above the stack, at fixed addresses. Constant initial values only.
 
-**A value bigger than a register** is passed by address, the callee copies if it needs to, and a returned struct goes through
-a hidden address. Borrows are addresses, whose lifetime the compiler checks.
+**A value bigger than a register** is passed by address, and a returned struct goes through a hidden address. Borrows are
+addresses, whose lifetime the compiler checks. An unsized array borrow takes two registers.
 
 **Modules.** The compiler sets `f64` when a program uses a float. `nfas` already does this.
 
-**The first compiler is simple on purpose:** source to `.nfahr`, one pass over the tree, little optimisation. It is a
-tool for finding out what is needed, not the final compiler.
+**The first compiler is simple on purpose:** source to `.nfahr`, one pass over the tree, with the range tracking above and
+little else. It is a tool for finding out what is needed, not the final compiler.
 
-## Showing a program's output
+## Input, output and UI
 
-Host calls are written as declared capabilities:
+Everything outside the sandbox is a host call, declared by name and capability. These are plain C-like operations, and they
+fit `hostio` as it is: one input, one output, one argument word and one result. A program can use only what its host grants, and a file
+lists what it asks for, so a host can refuse it before it runs.
+
+| Area | Calls | Notes |
+|---|---|---|
+| Text | `print(read u8[] text)`, `scan(edit u8[] into)` | `nfrun`'s capability 1 is `print` today |
+| Files | `open(read u8[] path)`, `read(handle, edit u8[] into)`, `write(handle, read u8[] data)`, `close(handle)`, `remove(read u8[] path)` | A handle is a number. The host decides which paths are allowed |
+| Sockets | `nopen(read u8[] address)`, `nread(handle, edit u8[] into)`, `nwrite(handle, read u8[] data)`, `nclose(handle)` | A proof of concept. They block, which is of limited use with no threads or async |
+| System | `os(edit u8[] into)`, `command(read u8[] line)`, `arg(i64 n, edit u8[] into)`, `env(read u8[] name, edit u8[] into)` | See below |
+| Time | `time()`, `sleep(i64 ms)`, `entropy(edit u8[] into)` | The only sources of different results between runs, apart from input |
+| Window | `window_open(i64 w, i64 h)`, `window_show(read u8[] rgba)`, `poll_event(edit Event e)` | `window_show` waits for the next frame |
+| Audio | `audio_play(read u8[] samples)` | Very rudimentary: one buffer of samples at one fixed format, enough for a beep. Not practical |
 
 ```
-host i64 print(read u8[] text) = 1;   // capability 1
+host i64 open(read u8[] path) = 2;
+struct Event { i64 kind; i64 key; i64 x; i64 y; }
 ```
 
-**Life** only needs text output, which `nfrun`'s capability 1 already provides.
+**`command` ends the sandbox's protection for that program.** It runs anything the operating system will run, so a program holding it can do
+whatever the user can. The theorems still hold of the machine, but they stop mattering. It is refused unless the host explicitly allows it, as
+every capability is, and a host should show it plainly before allowing it. `nopen` and `open` deserve similar care on a smaller scale.
 
-**The fire needs a window.** The program fills a framebuffer in its own memory and hands it to a display capability
-through `hostio`. That lives in a separate small host, so a window library is not a dependency of `nfrun`. A frame is
-320 x 200 x 4 bytes, so `io_cap` must be about 256 KB, or the host takes it a row at a time. **Randomness** is a small
-generator in the program itself, so the same seed gives the same fire on every machine.
+**A blocking host call is outside fuel.** `nread` can wait forever, and no fuel runs out while it does. That is [a known limit](https://github.com/PUtils/nanoFahr/blob/main/TRUST.md).
 
-**Rough budget, not measured.** The fire is about 900,000 instructions a frame, which on `nf_step` is about 12 ms against 16.7 ms
-for 60 frames a second.
+**Ordinary library code, not host calls,** covers the rest: string length, comparison and copying, numbers to text and back, `abs`, `min`
+and `max`, and memory copying. They run inside the sandbox, so a bug in them cannot escape.
+
+**A small trusted host, in this repository,** carries these out, built on raylib, which is already known from OpenDoctrines. It is
+the host that is outside the sandbox, not the program, so this is not "C functions in MicroFahr". Text and files could stay in a
+runner with no window library, so a program that only prints does not need a window.
+
+**The rudimentary UI is ordinary MicroFahr code, in a small library:** a framebuffer, filled rectangles, a built-in bitmap font,
+and a button as a rectangle plus a mouse test. The host only shows finished frames and passes on input. So a UI looks the same on
+every platform, and recorded input replays exactly.
+
+**The fire** fills its framebuffer and calls `window_show`. A frame is 256,000 bytes, and `hostio` copies it a byte at a time.
+Whether that is acceptable is **not measured**. Randomness is a small generator in the program itself, using wrapping `u64` arithmetic, so the same seed gives the same fire on
+every machine.
+
+**Rough budget, not measured.** The fire is about 900,000 instructions a frame, which on `nf_step` is about 12 ms, against 16.7 ms
+for 60 frames a second, before that copy.
+
+## Linking
+
+**No linker and no object files.** Every source file is named on one command line and compiled together, into one `.nfahr`:
+
+```
+mfc main.fahr ui.fahr -o game.nfahr
+```
+
+They share one namespace, in the order given, and `global { }` still appears once. `.ifahr`, imports and separate compilation wait for
+Fahr. A library is its source files.
+
+## Division
+
+**A divisor not proved non-zero is a compile error,** as an array index is. A config file can allow it, and then a signed division by zero gives
+`Undefined`, with a test before the instruction, as `divs` would trap. An unsigned type has no `Undefined` to give, so what the config does there
+is still open: it could stay an error.
+
+## Config
+
+A small file beside the source, compiled with it, which only ever loosens or tightens rules, and never changes what code means otherwise. The first
+settings are allowing unproved division, and forbidding `skip`. Its format is not designed.
 
 ## Open questions
 
-1. **How `i32` and narrower widths are checked,** as above.
-2. **Is `u8 + u8` a `u16`,** or does a programmer convert explicitly? `rust_fire` converts, and explicit fits Fahr's stance.
-3. **How do widths mix?** Proposal: no implicit conversions at all, with `as` written out.
-4. **Do floats get checks?** They already have NaN. Proposal: `f64` keeps its own rules, as the design says.
-5. **Files.** `.fahr` and `.ifahr` are decided. Whether MicroFahr needs imports, or one file is enough for the first programs.
-6. **Do `for` loops need bounds checks** when the compiler can see the range? Removing them is the first optimisation worth having.
+1. **How `i8`, `i16` and `i32` are checked.** MicroFahr has all of `i8` to `i64`, and proves them out for Fahr, which goes from `i8` to
+   `i256`. `cadd` covers 64 bits. Likely design: registers hold narrow values sign-extended, with `Undefined` as the 64-bit word. A checked
+   operation is `cadd`, then a range test, which costs more than `i64`. In memory, each width reserves its own lowest value. Not measured.
+2. **Unsigned arithmetic wrapping silently.** Life's `n` and the fire's temperatures want it. But `u64` subtraction wrapping
+   is a classic bug, and it has no `Undefined`. Is wrapping enough, or should there be a checked option?
+3. **Does `f64` need anything?** NaN already does `Undefined`'s job, so `f64` probably keeps its own rules.

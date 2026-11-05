@@ -1,0 +1,79 @@
+// Conway's Game of Life, on a small board, printing each generation.
+// The sketch of what MicroFahr should look like. No compiler exists yet.
+
+@W (16)
+@H (8)
+@GENERATIONS (4)
+
+host void print(read u8[] text) = 1;   // capability 1
+
+global {
+    u8[H][W] a;                    // two boards: read one, write the other
+    u8[H][W] b;
+}
+
+// Borders stay dead, so every neighbour of a cell inside them exists. The compiler can see
+// that from the ranges, so these indices need no check.
+void step(read u8[H][W] from, edit u8[H][W] to) {
+    for (i64 y = 1; y < H - 1; y++) {
+        for (i64 x = 1; x < W - 1; x++) {
+            u8 n = from[y - 1][x - 1] + from[y - 1][x] + from[y - 1][x + 1]
+                 + from[y][x - 1]                      + from[y][x + 1]
+                 + from[y + 1][x - 1] + from[y + 1][x] + from[y + 1][x + 1];
+            bool alive = from[y][x] != 0;
+            if (n == 3 or (alive and n == 2)) {
+                to[y][x] = 1;
+            } else {
+                to[y][x] = 0;
+            }
+        }
+    }
+}
+
+void show(read u8[H][W] board) {
+    u8[W + 1] line;
+    line[W] = '\n';
+    for (i64 y = 0; y < H; y++) {
+        for (i64 x = 0; x < W; x++) {
+            if (board[y][x] != 0) {
+                line[x] = '#';
+            } else {
+                line[x] = '.';
+            }
+        }
+        print(line);
+    }
+}
+
+// live could become Undefined. Adding to it needs no check: it spreads, and is tested once, by the caller.
+i64 count(read u8[H][W] board) {
+    i64 live = 0;
+    for (i64 y = 0; y < H; y++) {
+        for (i64 x = 0; x < W; x++) {
+            if (board[y][x] != 0) {
+                live++;
+            }
+        }
+    }
+    return live;
+}
+
+i64 main() {
+    // A glider.
+    a[1][2] = 1;
+    a[2][3] = 1;
+    a[3][1] = 1;
+    a[3][2] = 1;
+    a[3][3] = 1;
+    for (i64 g = 0; g < GENERATIONS; g++) {
+        if (g % 2 == 0) {
+            show(a);
+            step(a, b);
+        } else {
+            show(b);
+            step(b, a);
+        }
+    }
+    i64 live = count(a) else { return -1; };
+    return live;
+}

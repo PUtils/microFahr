@@ -1,0 +1,129 @@
+; life.fahr compiled by hand, the way a simple compiler would, to check the sketch against the machine.
+; Memory: the line buffer at 256, board a at 304, board b at 432. Everything is inlined here.
+.mem 1024
+.io 64
+.code
+        li r1, 322          ; a[1][2]
+        li r2, 1
+        store8 r2, r1, 0
+        li r1, 339          ; a[2][3]
+        store8 r2, r1, 0
+        li r1, 353          ; a[3][1]
+        store8 r2, r1, 0
+        li r1, 354          ; a[3][2]
+        store8 r2, r1, 0
+        li r1, 355          ; a[3][3]
+        store8 r2, r1, 0
+        li r15, 0           ; generation
+        li r13, 304         ; from
+        li r14, 432         ; to
+
+gen:    li r10, 0           ; show: y
+showy:  li r11, 0           ; x
+showx:  li r12, 4
+        shl r6, r10, r12
+        add r6, r6, r11
+        add r6, r6, r13
+        load8 r7, r6, 0
+        li r8, 46
+        bnz r7, livec
+        jmp put
+livec:  li r8, 35
+put:    li r12, 256
+        add r6, r11, r12
+        store8 r8, r6, 0
+        li r12, 1
+        add r11, r11, r12
+        li r12, 16
+        ltu r6, r11, r12
+        bnz r6, showx
+        li r8, 10
+        li r6, 272
+        store8 r8, r6, 0
+        li r1, 256
+        li r2, 17
+        li r3, 0
+        li r4, 0
+        li r5, 0
+        hostio 1
+        li r12, 1
+        add r10, r10, r12
+        li r12, 8
+        ltu r6, r10, r12
+        bnz r6, showy
+
+        li r10, 1           ; step: y in 1..7
+stepy:  li r11, 1           ; x in 1..15
+stepx:  li r12, 4
+        shl r5, r10, r12
+        add r5, r5, r11     ; offset in the board
+        add r6, r5, r13     ; the cell in from
+        load8 r7, r6, -17
+        load8 r8, r6, -16
+        add r7, r7, r8
+        load8 r8, r6, -15
+        add r7, r7, r8
+        load8 r8, r6, -1
+        add r7, r7, r8
+        load8 r8, r6, 1
+        add r7, r7, r8
+        load8 r8, r6, 15
+        add r7, r7, r8
+        load8 r8, r6, 16
+        add r7, r7, r8
+        load8 r8, r6, 17
+        add r7, r7, r8      ; n
+        load8 r8, r6, 0     ; alive
+        li r12, 3
+        eq r9, r7, r12
+        bnz r9, one
+        li r12, 2
+        eq r9, r7, r12
+        bnz r8, maybe
+        jmp zero
+maybe:  bnz r9, one
+zero:   li r9, 0
+        jmp write
+one:    li r9, 1
+write:  add r6, r5, r14
+        store8 r9, r6, 0
+        li r12, 1
+        add r11, r11, r12
+        li r12, 15
+        ltu r6, r11, r12
+        bnz r6, stepx
+        li r12, 1
+        add r10, r10, r12
+        li r12, 7
+        ltu r6, r10, r12
+        bnz r6, stepy
+
+        mov r6, r13         ; swap the boards
+        mov r13, r14
+        mov r14, r6
+        li r12, 1
+        add r15, r15, r12
+        li r12, 4
+        ltu r6, r15, r12
+        bnz r6, gen
+
+        li r0, 0            ; count
+        li r10, 0
+county: li r11, 0
+countx: li r12, 4
+        shl r6, r10, r12
+        add r6, r6, r11
+        add r6, r6, r13
+        load8 r7, r6, 0
+        cadd r0, r0, r7
+        li r12, 1
+        add r11, r11, r12
+        li r12, 16
+        ltu r6, r11, r12
+        bnz r6, countx
+        li r12, 1
+        add r10, r10, r12
+        li r12, 8
+        ltu r6, r10, r12
+        bnz r6, county
+        halt r0

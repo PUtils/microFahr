@@ -1,0 +1,90 @@
+// The fire from rust_fire: https://github.com/vyavdoshenko/rust_fire
+// The sketch of what MicroFahr should look like, and its first comparison with Rust.
+// Needs a host with a display capability, which does not exist yet.
+
+@WIDTH (320)
+@HEIGHT (200)
+@ROWS (HEIGHT / 2)
+@RANGE (64)
+
+host void show_frame(read u8[] rgba) = 2;   // capability 2
+
+global {
+    u64 seed = 88172645463325252;
+    u8[ROWS][WIDTH + 2] heat;
+    u8[256 * 4] palette;
+    u8[HEIGHT * WIDTH * 4] frame;
+}
+
+// A linear congruential generator, so that the same seed gives the same fire on every machine. u64 arithmetic wraps,
+// which is what this wants. The top byte is the best one.
+u64 next_random() {
+    seed = seed * 6364136223846793005 + 1442695040888963407;
+    return seed / 72057594037927936;
+}
+
+// Black to red to yellow to white, worked out once, with no floats.
+void make_palette() {
+    for (i64 t = 0; t < 256; t++) {
+        u64 h = t as u64;
+        u8 r = 0;
+        u8 g = 0;
+        u8 b = 0;
+        if (h >= RANGE + RANGE / 2 and h < RANGE * 2 + RANGE / 2) {
+            r = ((h - (RANGE + RANGE / 2)) * 255 / (RANGE - 1)) as u8;
+        } else if (h >= RANGE * 2 + RANGE / 2 and h < RANGE * 3 + RANGE / 2) {
+            r = 255;
+            g = ((h - (RANGE * 2 + RANGE / 2)) * 255 / (RANGE - 1)) as u8;
+        } else if (h >= RANGE * 3 + RANGE / 2) {
+            r = 255;
+            g = 255;
+            b = ((h - (RANGE * 3 + RANGE / 2)) * 255 / (RANGE - 1)) as u8;
+        }
+        palette[t * 4] = r;
+        palette[t * 4 + 1] = g;
+        palette[t * 4 + 2] = b;
+        palette[t * 4 + 3] = 255;
+    }
+}
+
+void fill_bottom() {
+    for (i64 x = 0; x < WIDTH + 2; x++) {
+        heat[ROWS - 1][x] = next_random() as u8;
+    }
+}
+
+void spread() {
+    for (i64 y = ROWS - 1 - 1; y >= 1; y--) {
+        for (i64 x = WIDTH + 1 - 1; x >= 1; x--) {
+            u16 sum = heat[y][x] as u16 + heat[y + 1][x] as u16
+                    + heat[y + 1][x - 1] as u16 + heat[y + 1][x + 1] as u16;
+            heat[y][x] = (sum / 4) as u8;
+        }
+    }
+}
+
+void draw() {
+    for (i64 y = 0; y < ROWS - 1; y++) {
+        for (i64 x = 0; x < WIDTH; x++) {
+            i64 t = heat[y][x + 1] as i64;
+            for (i64 row = 0; row < 2; row++) {
+                i64 at = ((y + 1) * 2 + row - 2) * WIDTH * 4 + x * 4;
+                frame[at] = palette[t * 4];
+                frame[at + 1] = palette[t * 4 + 1];
+                frame[at + 2] = palette[t * 4 + 2];
+                frame[at + 3] = 255;
+            }
+        }
+    }
+}
+
+i64 main() {
+    make_palette();
+    for (i64 f = 0; f < 3600; f++) {
+        fill_bottom();
+        spread();
+        draw();
+        show_frame(frame);
+    }
+    return 0;
+}
