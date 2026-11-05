@@ -2,14 +2,73 @@
 
 The lexer: source text in, a list of tokens out.
 
+## `show_line`
+
+```c
+static void show_line(const char *file, int line, int col);
+```
+
+Prints the source line an error is on, and a caret under the column.
+
+
+**Parameters**
+
+- file - the file
+- line - the line, from 1
+- col  - the column, from 1
+
+
+**Return value**
+
+- None. Nothing is printed if the file's text is not known.
+
+## `joins_directly`
+
+```c
+static int joins_directly(const char *what, size_t len);
+```
+
+Decides whether the text an error is about follows its message as part of the sentence, as in "this is written ret, not 'return'", or after a colon.
+A message ending in its own colon keeps it.
+
+
+**Parameters**
+
+- what - the message
+- len  - how much of it is the message, before any fix
+
+
+**Return value**
+
+- 1 if the message ends with a word that leads into the text, or with a colon of its own, otherwise 0.
+
+## `remember_source`
+
+```c
+void remember_source(const char *file, const char *text);
+```
+
+Keeps a file's text, so that an error in it can show its line.
+
+
+**Parameters**
+
+- file - the file's name
+- text - its contents, which have to last as long as the compiler runs
+
+
+**Return value**
+
+- None. Past MAX_SOURCES files, errors show no line.
+
 ## `mf_error`
 
 ```c
 void mf_error(const char *file, int line, int col, const char *message, const char *detail);
 ```
 
-Reports a compile error and stops the compiler. There is no recovery, so a program has at most one
-error reported per run.
+Reports a compile error and stops the compiler: where it is, what is wrong, the line with a caret under the place, how to fix it, and the page of the
+reference that explains it. There is no recovery, so a program has at most one error reported per run.
 
 
 **Parameters**
@@ -17,13 +76,19 @@ error reported per run.
 - file    - the source file's name
 - line    - the line, from 1
 - col     - the column, from 1
-- message - what is wrong
+- message - what is wrong, then, after a |, how to fix it, if the message knows
 - detail  - the text it is about, shown in quotes, or NULL
 
 
 **Return value**
 
 - Does not return. The process exits with status 1.
+
+
+**Example**
+
+- mf_error("a.fahr", 4, 11, "this divisor is not proved to be non-zero|test it first", NULL) prints
+- a.fahr:4:11: error: this divisor is not proved to be non-zero, then the line, a caret, the fix, and the page about division.
 
 ## `lex_fail`
 

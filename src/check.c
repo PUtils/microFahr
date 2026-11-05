@@ -611,7 +611,7 @@ static void adopt(const Checker *c, const Node *n, Value *v, Type *want)
     }
     if (!type_equal(v->type, want)) {
         char message[320];
-        snprintf(message, sizeof message, "there are no implicit conversions, so use as: this is %s, and it needs to be", type_name(v->type));
+        snprintf(message, sizeof message, "there are no implicit conversions: this is %s, and it needs to be", type_name(v->type));
         err(c, n, message, type_name(want));
     }
 }
@@ -1157,7 +1157,7 @@ static void require_proved(const Checker *c, const Node *n, const Value *v, cons
 {
     if (!v->proved) {
         char message[200];
-        snprintf(message, sizeof message, "this could be Undefined, and it is used %s: test it with is Undefined, or use else or skip", use);
+        snprintf(message, sizeof message, "this could be Undefined, and it is used %s|test it with is Undefined, or use else or skip", use);
         err(c, n, message, NULL);
     }
 }
@@ -1254,7 +1254,7 @@ static void check_call(Checker *c, Node *n, Value *out)
                 for (other = n->a; other != NULL; other = other->next) {
                     const char *r2 = other == arg ? NULL : root_name(other);
                     if (r2 != NULL && strcmp(r2, root) == 0) {
-                        err(c, arg, "this is borrowed twice, and one of them can write it", root);
+                        err(c, arg, "this is borrowed twice, and one of them can write it:|borrow it once, or pass a copy", root);
                     }
                 }
                 if (owner != NULL) {
@@ -1274,11 +1274,11 @@ static void check_call(Checker *c, Node *n, Value *out)
             && arg->kind != N_STRING && through_pointer(arg)) {
             const Node *other;
             if (param->flag != PASS_VALUE && !is_host && def->may_free) {
-                err(c, arg, "this borrows what a pointer points at, and this function could free it: pass the pointer instead, and test it inside", n->text);
+                err(c, arg, "this borrows what a pointer points at, and this function could free it:|pass the pointer instead, and test it inside the function", n->text);
             }
             for (other = n->a; other != NULL; other = other->next) {
                 if (other != arg && expr_may_free(c, other)) {
-                    err(c, other, "working this out could free what another argument points at: do it first, on its own line", NULL);
+                    err(c, other, "working this out could free what another argument points at|work it out first, into a variable of its own", NULL);
                 }
             }
         }
@@ -1324,7 +1324,7 @@ static void check_index(Checker *c, Node *n, Value *out)
     }
     check_expr(c, n->b, &idx);
     if (through_pointer(n) && expr_may_free(c, n->b)) {
-        err(c, n->b, "working out this index could free what the pointer points at: do it first, on its own line", NULL);
+        err(c, n->b, "working out this index could free what the pointer points at|work it out first, into a variable of its own", NULL);
     }
     if (idx.type->kind != TY_LITERAL && !is_integer(idx.type)) {
         err(c, n->b, "an index has to be an integer, not", type_name(idx.type));
@@ -1333,14 +1333,14 @@ static void check_index(Checker *c, Node *n, Value *out)
     if (array->len >= 0) {
         if (!idx.has_range || idx.lo < 0 || idx.hi >= array->len) {
             char message[120];
-            snprintf(message, sizeof message, "this index is not proved to be inside the array, whose length is %lld: test it first, like if (i in 0..%lld)",
+            snprintf(message, sizeof message, "this index is not proved to be inside the array, whose length is %lld|test it first, like if (i in 0..%lld)",
                      (long long)array->len, (long long)array->len);
             err(c, n->b, message, NULL);
         }
     } else {
         const char *root = root_name(n->a);
         if (idx.below == NULL || root == NULL || strcmp(idx.below, root) != 0 || !idx.has_range || idx.lo < 0) {
-            err(c, n->b, "this index is not proved to be inside the array: test it first, like if (i in 0..a.len)", NULL);
+            err(c, n->b, "this index is not proved to be inside the array|test it first, like if (i in 0..a.len)", NULL);
         }
     }
     value_of_type(out, array->elem, 0);
@@ -1462,7 +1462,7 @@ static void check_arith(Checker *c, Node *n, Value *a, Value *b, Value *out)
     }
     if (op == '/' || op == '%') {
         if (!b_big && (!b->proved || !b->has_range || (b->lo <= 0 && b->hi >= 0))) {
-            err(c, n->b, "this divisor is not proved to be non-zero: test it first", NULL);
+            err(c, n->b, "this divisor is not proved to be non-zero|test it first, like if (d != 0)", NULL);
         }
         value_of_type(out, t, a->proved);
         if (!b_big && a->proved && a->has_range && a->lo >= 0 && b->lo > 0) {
@@ -1678,11 +1678,11 @@ static void check_expr(Checker *c, Node *n, Value *out)
         Var *var = find_var(c, n->text);
         if (var == NULL) {
             char message[200];
-            snprintf(message, sizeof message, "this name does not exist%s", strchr(n->text, '-') != NULL ? ", and a subtraction needs spaces around its -" : "");
+            snprintf(message, sizeof message, "this name does not exist%s", strchr(n->text, '-') != NULL ? ":|a subtraction needs spaces around its -, like a - b" : "");
             err(c, n, message, n->text);
         }
         if (!var->has_value) {
-            err(c, n, "this is used before it has a value on every path to here: give it one, like = 0", n->text);
+            err(c, n, "this is used before it has a value on every path to here:|give it one where it is declared, like i64 x = 0;", n->text);
         }
         out->type = var->type;
         out->proved = var->proved;
@@ -1888,7 +1888,7 @@ static void check_handled_value(Checker *c, Node *stmt, Value *v, Type *want)
                 exit(1);
             }
             if (!ends_flow(stmt->c)) {
-                err(c, stmt->c, "an else block has to leave, with ret, break or continue", NULL);
+                err(c, stmt->c, "an else block has to leave|end it with ret, break or continue", NULL);
             }
             memcpy(saved, c->vars, (size_t)count * sizeof(Var));
             check_block(c, stmt->c);
@@ -1975,7 +1975,7 @@ static void check_assign(Checker *c, Node *n)
         err(c, n->a, "this is read-only here", root);
     }
     if (through_pointer(n->a) && expr_may_free(c, n->b)) {
-        err(c, n->b, "working out this value could free what the pointer points at: do it first, on its own line", NULL);
+        err(c, n->b, "working out this value could free what the pointer points at|work it out first, into a variable of its own", NULL);
     }
     check_handled_value(c, n, &v, target.type);
     if (n->a->kind == N_NAME && owner != NULL) {
@@ -2437,7 +2437,7 @@ static void check_function(Checker *c, Node *f)
     }
     check_block(c, f->c);
     if (f->a->type->kind != TY_VOID && !ends_flow(f->c)) {
-        err(c, f, "this function can reach its end without returning a value:", f->text);
+        err(c, f, "this function can reach its end without returning a value:|end every path with ret", f->text);
     }
     c->var_count = count;
 }
@@ -2479,7 +2479,7 @@ static void declare_items(Checker *c)
                 Node *g;
                 f->type = type_of(c, f->a);
                 if (f->type->kind == TY_STRUCT && f->type->def == n) {
-                    err(c, f, "a struct cannot hold itself by value, so use a ptr:", n->text);
+                    err(c, f, "a struct cannot hold itself by value:|hold a pointer to it instead, like Node *next;", n->text);
                 }
                 for (g = n->a; g != f; g = g->next) {
                     if (strcmp(g->text, f->text) == 0) {
@@ -2551,7 +2551,7 @@ void check_program(Node *program)
     find_freeing_functions(&c);
     main_fn = find_item(&c, N_FUNC, "main");
     if (main_fn == NULL) {
-        err(&c, program, "a program needs a main function, i64 main()", NULL);
+        err(&c, program, "a program needs a main function|add i64 main() { ret 0; }", NULL);
     }
     if (main_fn->a->type->kind != TY_I64 || main_fn->b != NULL) {
         err(&c, main_fn, "main has to be i64 main(), taking nothing", NULL);

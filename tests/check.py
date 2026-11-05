@@ -264,6 +264,23 @@ def run(mfc, source):
     return done
 
 
+def check_format(mfc):
+    """An error shows where it is, what is wrong, its line with a caret under the place, a fix, and a page."""
+    with tempfile.NamedTemporaryFile("w", suffix=".fahr", delete=False) as f:
+        f.write("i64 main() {\n\tu8[4] a = 0;\n\ti64 i = 5;\n\tret a[i] as i64;\n}\n")
+    done = subprocess.run([mfc, "--check", f.name], capture_output=True, text=True)
+    os.unlink(f.name)
+    lines = done.stderr.split("\n")
+    want = [f"{f.name}:4:8: error: this index is not proved to be inside the array, whose length is 4",
+            "    4 | \tret a[i] as i64;",
+            "      | \t      ^",
+            "   fix: test it first, like if (i in 0..4)",
+            "   see: docs/reference/proof.md"]
+    if done.returncode != 1 or lines[:5] != want:
+        return [f"the error format: got {lines[:5]!r}"]
+    return []
+
+
 def main():
     ok = True
     refused = [r for r in REFUSED if r[1]]
@@ -289,8 +306,11 @@ def main():
             if done.returncode != 1 or want not in done.stderr:
                 print(f"FAIL should be refused with {want!r}: {source!r}\n     exit {done.returncode}: {done.stderr.strip()}")
                 ok = False
+        for problem in check_format(mfc):
+            print(f"FAIL {problem}")
+            ok = False
     if ok:
-        print(f"PASS check: 2 examples, {len(ACCEPTED)} accepted, {len(refused) + len(NO_MAIN)} refused, on {len(sys.argv) - 1} builds")
+        print(f"PASS check: 2 examples, {len(ACCEPTED)} accepted, {len(refused) + len(NO_MAIN)} refused, the error format, on {len(sys.argv) - 1} builds")
     return 0 if ok else 1
 
 

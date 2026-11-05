@@ -43,29 +43,257 @@ static const Keyword KEYWORDS[] = {
 /* Types whose width depends on the platform in C, refused with a message saying why. */
 static const char *const VAGUE_TYPES[] = {"int", "long", "short", "char", "unsigned", "signed", "float", "double"};
 
+/* Where each error is explained, and a fix for those whose message does not carry one. Matched on how the message starts. A test checks that
+   every page exists and that every entry still matches a message the compiler can give. */
+typedef struct {
+    const char *starts;
+    const char *page;
+    const char *fix;
+} Hint;
+
+static const Hint HINTS[] = {
+    {"this index is not proved", "proof", NULL},
+    {"this could be Undefined", "undefined", NULL},
+    {"this can never be Undefined", "undefined", NULL},
+    {"this type cannot hold Undefined", "undefined", NULL},
+    {"an else block has to leave", "undefined", NULL},
+    {"skip gives Undefined", "skip", "use else instead, or make the function return a signed type or a pointer"},
+    {"there is no ? here", "skip", NULL},
+    {"this divisor is not proved", "divide", NULL},
+    {"this divides by zero", "divide", NULL},
+    {"this is used before it has a value", "initial-values", NULL},
+    {"there are no implicit conversions", "as", "convert it with as, like value as i64"},
+    {"as only converts between numbers", "as", NULL},
+    {"this is written ret", "ret", "write ret value; or ret;"},
+    {"this function has to return", "ret", "give ret a value"},
+    {"this function returns nothing", "ret", "leave the value out: ret;"},
+    {"this function can reach its end", "ret", NULL},
+    {"a pointer's type is written", "ptr", NULL},
+    {"only a pointer can be followed", "ptr", NULL},
+    {"only a global's", "ptr", "pass it with read or edit instead"},
+    {"only something with a place in memory has an address", "ptr", NULL},
+    {"free takes", "free", NULL},
+    {"this borrows what a pointer points at", "free", NULL},
+    {"working out this", "free", NULL},
+    {"working this out", "free", NULL},
+    {"alloc's count", "alloc", NULL},
+    {"MicroFahr has labels for this", "labels", NULL},
+    {"a label", "labels", NULL},
+    {"this label", "labels", NULL},
+    {"expected a label's name", "labels", NULL},
+    {"nothing can follow a label's value", "labels", NULL},
+    {"this name is taken by a label", "labels", "choose another name"},
+    {"this name is already used above, so a label", "labels", "choose another name for the label"},
+    {"too many labels", "labels", NULL},
+    {"comparisons do not chain", "operators", NULL},
+    {"MicroFahr has no bitwise operators", "bitwise", NULL},
+    {"MicroFahr only has manual allocation", "gc-ngc", NULL},
+    {"names use English letters", "names", NULL},
+    {"this name does not exist", "names", NULL},
+    {"this name is already taken", "names", "choose another name"},
+    {"types state their width", "i64", NULL},
+    {"a global's initial value", "global", "give it a number, true or false, or set it in main"},
+    {"a project has one global block", "global", "move these into the first global block"},
+    {"a program needs a main function", "main", NULL},
+    {"main has to be", "main", "write it as i64 main()"},
+    {"this is borrowed twice", "edit", NULL},
+    {"this is read-only here, so it cannot be passed to edit", "read", NULL},
+    {"this is read-only here", "read", "take it with edit instead of read"},
+    {"a string can only be passed", "read", NULL},
+    {"only something with a place in memory can be borrowed", "read", "put it in a variable first"},
+    {"++ and --", "increment", NULL},
+    {"a condition has to be bool", "if", "compare it, like x != 0"},
+    {"and and or need bool", "and", NULL},
+    {"not needs bool", "not", NULL},
+    {"bool has only", "bool", NULL},
+    {"this is not inside a loop", "break", NULL},
+    {"a host function", "host", NULL},
+    {"this capability is already used", "host", "give each host function its own number"},
+    {"a struct cannot hold itself", "struct", NULL},
+    {"this struct has no such field", "struct", NULL},
+    {"this field already exists", "struct", NULL},
+    {"this has no fields", "member", NULL},
+    {"an array's length", "arrays", NULL},
+    {"only a read or edit parameter or a pointer can leave", "arrays", NULL},
+    {"an array with no fixed size", "arrays", NULL},
+    {"only an array can be indexed", "index-operator", NULL},
+    {"an index has to be an integer", "index-operator", NULL},
+    {"a range test needs an integer", "in", NULL},
+    {"too many arguments to", "call", NULL},
+    {"too few arguments to", "call", NULL},
+    {"this function does not exist", "call", NULL},
+    {"there is no % on floats", "remainder", NULL},
+    {"only a signed number can be negated", "subtract", NULL},
+    {"this number does not fit", "literals", NULL},
+    {"this constant arithmetic does not fit", "literals", NULL},
+    {"a number cannot", "literals", NULL},
+    {"a character literal", "literals", NULL},
+    {"this escape does not exist", "literals", NULL},
+    {"this string does not end", "literals", NULL},
+    {"this comment does not end", "comments", NULL},
+    {"this cannot be compared", "equal", NULL},
+    {"a variable cannot be void", "void", NULL},
+    {"there are no arrays of void", "void", NULL},
+    {"this arithmetic needs numbers", "operators", NULL},
+};
+
+#define MAX_SOURCES 256
+
+/* Every file's text, kept so that an error can show the line it is on. */
+static const char *source_names[MAX_SOURCES];
+static const char *source_texts[MAX_SOURCES];
+static int source_count;
+
+/* show_line
+ *
+ *   static void show_line(const char *file, int line, int col);
+ *
+ * Prints the source line an error is on, and a caret under the column.
+ *
+ * Parameters
+ *   file - the file
+ *   line - the line, from 1
+ *   col  - the column, from 1
+ *
+ * Return value
+ *   None. Nothing is printed if the file's text is not known.
+ */
+static void show_line(const char *file, int line, int col)
+{
+    const char *p = NULL;
+    const char *end;
+    int i;
+    int n;
+    for (i = 0; i < source_count; i = i + 1) {
+        if (strcmp(source_names[i], file) == 0) {
+            p = source_texts[i];
+        }
+    }
+    if (p == NULL) {
+        return;
+    }
+    for (n = 1; n < line && *p != 0; p = p + 1) {
+        if (*p == '\n') {
+            n = n + 1;
+        }
+    }
+    if (n != line) {
+        return;
+    }
+    end = strchr(p, '\n');
+    if (end == NULL) {
+        end = p + strlen(p);
+    }
+    fprintf(stderr, " %4d | %.*s\n      | ", line, (int)(end - p), p);
+    /* Tabs are kept, so the caret lines up however wide the terminal shows them. */
+    for (i = 0; i < col - 1 && p + i < end; i = i + 1) {
+        fputc(p[i] == '\t' ? '\t' : ' ', stderr);
+    }
+    fputs("^\n", stderr);
+}
+
+/* joins_directly
+ *
+ *   static int joins_directly(const char *what, size_t len);
+ *
+ * Decides whether the text an error is about follows its message as part of the sentence, as in "this is written ret, not 'return'", or after a colon.
+ * A message ending in its own colon keeps it.
+ *
+ * Parameters
+ *   what - the message
+ *   len  - how much of it is the message, before any fix
+ *
+ * Return value
+ *   1 if the message ends with a word that leads into the text, or with a colon of its own, otherwise 0.
+ */
+static int joins_directly(const char *what, size_t len)
+{
+    static const char *const WORDS[] = {" not", " be", " to", " by", " of", " at", " before", " no", " is", " returns", " in"};
+    size_t i;
+    if (len > 0 && what[len - 1] == ':') {
+        return 1;
+    }
+    for (i = 0; i < sizeof WORDS / sizeof WORDS[0]; i = i + 1) {
+        size_t w = strlen(WORDS[i]);
+        if (len >= w && strncmp(what + len - w, WORDS[i], w) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* remember_source
+ *
+ *   void remember_source(const char *file, const char *text);
+ *
+ * Keeps a file's text, so that an error in it can show its line.
+ *
+ * Parameters
+ *   file - the file's name
+ *   text - its contents, which have to last as long as the compiler runs
+ *
+ * Return value
+ *   None. Past MAX_SOURCES files, errors show no line.
+ */
+void remember_source(const char *file, const char *text)
+{
+    if (source_count < MAX_SOURCES) {
+        source_names[source_count] = file;
+        source_texts[source_count] = text;
+        source_count = source_count + 1;
+    }
+}
+
 /* mf_error
  *
  *   void mf_error(const char *file, int line, int col, const char *message, const char *detail);
  *
- * Reports a compile error and stops the compiler. There is no recovery, so a program has at most one
- * error reported per run.
+ * Reports a compile error and stops the compiler: where it is, what is wrong, the line with a caret under the place, how to fix it, and the page of the
+ * reference that explains it. There is no recovery, so a program has at most one error reported per run.
  *
  * Parameters
  *   file    - the source file's name
  *   line    - the line, from 1
  *   col     - the column, from 1
- *   message - what is wrong
+ *   message - what is wrong, then, after a |, how to fix it, if the message knows
  *   detail  - the text it is about, shown in quotes, or NULL
  *
  * Return value
  *   Does not return. The process exits with status 1.
+ *
+ * Example
+ *   mf_error("a.fahr", 4, 11, "this divisor is not proved to be non-zero|test it first", NULL) prints
+ *   a.fahr:4:11: error: this divisor is not proved to be non-zero, then the line, a caret, the fix, and the page about division.
  */
 void mf_error(const char *file, int line, int col, const char *message, const char *detail)
 {
+    const char *bar = strchr(message, '|');
+    size_t len = bar != NULL ? (size_t)(bar - message) : strlen(message);
+    const char *fix = bar != NULL ? bar + 1 : NULL;
+    const char *page = NULL;
+    size_t i;
+    for (i = 0; i < sizeof HINTS / sizeof HINTS[0]; i = i + 1) {
+        size_t n = strlen(HINTS[i].starts);
+        if (strncmp(message, HINTS[i].starts, n) == 0) {
+            page = HINTS[i].page;
+            if (fix == NULL) {
+                fix = HINTS[i].fix;
+            }
+            break;
+        }
+    }
+    fprintf(stderr, "%s:%d:%d: error: ", file, line, col);
     if (detail != NULL) {
-        fprintf(stderr, "%s:%d:%d: error: %s: '%s'\n", file, line, col, message, detail);
+        fprintf(stderr, "%.*s%s'%s'\n", (int)len, message, joins_directly(message, len) ? " " : ": ", detail);
     } else {
-        fprintf(stderr, "%s:%d:%d: error: %s\n", file, line, col, message);
+        fprintf(stderr, "%.*s\n", (int)len, message);
+    }
+    show_line(file, line, col);
+    if (fix != NULL) {
+        fprintf(stderr, "   fix: %s\n", fix);
+    }
+    if (page != NULL) {
+        fprintf(stderr, "   see: docs/reference/%s.md\n", page);
     }
     exit(1);
 }
@@ -432,7 +660,7 @@ static void lex_name(Lexer *lx)
     }
     for (i = 0; i < sizeof(VAGUE_TYPES) / sizeof(VAGUE_TYPES[0]); i = i + 1) {
         if (strcmp(t.text, VAGUE_TYPES[i]) == 0) {
-            mf_error(lx->file, t.line, t.col, "types state their width: use i32, i64, u8, f64 and so on, not", t.text);
+            mf_error(lx->file, t.line, t.col, "types state their width, so not|use i8 to i64, u8 to u64, f64 or bool", t.text);
         }
     }
     if (strcmp(t.text, "return") == 0) {
@@ -854,6 +1082,7 @@ void lex_source(const char *file, const char *src, TokenList *out)
 {
     static Lexer lx;
     Token end;
+    remember_source(file, src);
     lx.file = file;
     lx.p = src;
     lx.line = 1;

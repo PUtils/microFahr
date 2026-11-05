@@ -483,8 +483,11 @@ def executables(mfc, tmp):
     os.chmod(tail, 0o755)
     if run([tail]).returncode != 125:
         bad.append("a program with its end cut off is not refused")
+    # A new file, as macOS kills an executable that was changed in place after it last ran.
+    tail = os.path.join(work, "huge")
     with open(tail, "wb") as f:
         f.write(data[:-16] + (2 ** 60).to_bytes(8, "little") + data[-8:])
+    os.chmod(tail, 0o755)
     if run([tail]).returncode != 125:
         bad.append("a program claiming a huge length is not refused")
     # The output cannot be a source file.

@@ -34,5 +34,6 @@ typedef struct {
 void lex_source(const char *file, const char *src, TokenList *out);
 const char *token_name(TokenKind kind);
 void mf_error(const char *file, int line, int col, const char *message, const char *detail);
+void remember_source(const char *file, const char *text);
 
 #endif

@@ -69,6 +69,23 @@ def main():
                 bad.append(f"{page}.md: its example should be refused, and exited {done.returncode}")
     if examples == 0:
         bad.append("no examples were found, so this checked nothing")
+    # Every error's reference page has to exist, and every entry in the table has to match a message the compiler can still give.
+    sources = ""
+    for path in glob.glob(os.path.join(ROOT, "src", "*.c")):
+        with open(path, encoding="utf8") as f:
+            sources += f.read()
+    hints = re.findall(r'\{"([^"]+)", "([\w-]+)", (?:"[^"]*"|NULL)\},', sources)
+    if len(hints) < 50:
+        bad.append(f"found only {len(hints)} entries in the error table, so it was not read")
+    # Read as C does: comments first, then character literals such as '"', which would otherwise throw the string matching out of step.
+    code = re.sub(r"/\*.*?\*/", "", sources, flags=re.S)
+    code = re.sub(r"'(?:\\.|[^'\\])'", "", code)
+    messages = re.findall(r'"((?:[^"\\]|\\.)*)"', code)
+    for starts, page in hints:
+        if page not in pages:
+            bad.append(f"the error starting {starts!r} points at {page}.md, which does not exist")
+        if not any(m.startswith(starts) and m != starts for m in messages) and messages.count(starts) < 2:
+            bad.append(f"no message starts {starts!r}, so its entry in the error table is dead")
     if bad:
         print("FAIL reference:\n  " + "\n  ".join(bad))
         return 1

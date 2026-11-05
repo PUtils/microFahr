@@ -502,7 +502,7 @@ static Node *parse_comparison(Parser *ps)
     }
     k = ps->t->kind;
     if (k == T_EQ || k == T_NE || k == T_LT || k == T_LE || k == T_GT || k == T_GE || k == T_IS || k == T_IN) {
-        fail(ps, "comparisons do not chain: split it with and, at");
+        fail(ps, "comparisons do not chain, at|split it with and, like a < b and b < c");
     }
     return e;
 }
@@ -620,7 +620,7 @@ static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer)
     n->text = ps->t->text;
     ps->t = ps->t + 1;
     if (at(ps, T_QUESTION)) {
-        fail(ps, "there is no ? here: handle Undefined with is Undefined, else or skip, not");
+        fail(ps, "there is no ? here, so not|handle Undefined with is Undefined, else or skip");
     }
     while (at(ps, T_LBRACKET)) {
         Node *d;
