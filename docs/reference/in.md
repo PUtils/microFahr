@@ -34,4 +34,4 @@ i64 main() {
 
 ## See also
 
-[index-operator](index-operator.md), [proof](proof.md)
+[index-operator](index-operator.md), [proof](proof.md), [range types](range.md), which use the same `from..to`

@@ -51,8 +51,16 @@ i64 t = total skip;                      // or give Undefined to the caller
 That is what "Fahr forces you to handle it" means here, and the cost is one test, where the value is used, rather than one per operation.
 
 **What counts as proved:** a literal, a value after one of those tests, a counter in a loop the compiler recognises, and arithmetic on proved values when
-their ranges show it cannot overflow. **What does not:** a function's parameters and results, and signed array elements and struct fields, since any of them could hold
-`Undefined`. So a function that uses a parameter in a condition has to test it first. A signature does not say whether a value is proved.
+their ranges show it cannot overflow, and anything read from a [range type](reference/range.md). **What does not:** a function's parameters and results,
+and signed array elements and struct fields, unless their type is a range, since any of them could hold `Undefined`. So a function that uses a plain
+parameter in a condition has to test it first.
+
+**A range type, `i64 in 0..100`, is how a proof crosses a call or goes into memory.** It is never `Undefined` and always inside its range, so
+reading one is proved. Every write to one has to be proved inside the range: a parameter at each call, a result at each `ret`, an element or a field
+at each store. That is one check where the value is made, rather than one at every use. The rule is a refinement of the type, as in SPARK or Liquid
+Haskell, kept small: the ends are constants, a range cannot be `modulo`, and memory that starts cleared needs 0 inside the range. Through `edit`
+and pointers a range has to match exactly, since writes go through them; a `read` borrow may be wider. Hosts cannot use them, as a host writes
+memory the checker does not see.
 
 ## Proposed: loops carry ranges
 
@@ -296,10 +304,12 @@ proved. See [modulo](reference/modulo.md).
 | | `i64` | `i32`, `i16`, `i8` | `u64` | `u8` |
 |---|---|---|---|---|
 | Values loaded from an array, so not proved | 1.00 | 2.4 | 0.98 | 0.97 |
+| Values loaded from an array of a range type | 1.00 | 1.06 to 1.14 | | |
 | Values proved, in a counted loop | 1.00 | 1.25 | 1.00 | 1.11 |
 
-A value loaded from an array is never proved, as the checker cannot know an element is not `Undefined`, so data in arrays keeps the full cost. The
-types exist mostly for compatibility and unusual platforms, and need not match `i64`.
+A value loaded from a plain array is never proved, as the checker cannot know an element is not `Undefined`, so it keeps the full cost. An array whose
+elements are a [range type](reference/range.md), `i8 in 0..7 [1024] a`, promises that every element is proved, so loads need no translation and
+arithmetic whose ranges fit needs no check. The types exist mostly for compatibility and unusual platforms, and need not match `i64`.
 
 ## Open questions
 

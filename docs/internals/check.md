@@ -93,7 +93,7 @@ Tests whether a type can hold Undefined.
 
 **Return value**
 
-- 1 for a signed integer or a pointer, otherwise 0.
+- 1 for a signed integer or a pointer, otherwise 0. A range type never holds Undefined.
 
 ## `type_limits`
 
@@ -101,7 +101,7 @@ Tests whether a type can hold Undefined.
 static int type_limits(const Type *t, int64_t *lo, int64_t *hi);
 ```
 
-Gives the numbers a type holds. For a signed type the lowest pattern is Undefined, so the range is symmetric.
+Gives the numbers a type holds. For a signed type the lowest pattern is Undefined, so the range is symmetric. A range type holds its range.
 
 
 **Parameters**
@@ -133,13 +133,14 @@ Writes a type for an error message.
 
 - A new string, which lasts as long as the compiler runs.
 
-## `type_equal`
+## `same_type`
 
 ```c
-static int type_equal(const Type *a, const Type *b);
+static int same_type(const Type *a, const Type *b);
 ```
 
-Compares two types. There are no implicit conversions, so this is what decides whether a value fits.
+Compares two types exactly, ranges included. This is the test for what is inside an array or behind a pointer, since whatever is written
+through one has to keep the other's promise.
 
 
 **Parameters**
@@ -152,20 +153,62 @@ Compares two types. There are no implicit conversions, so this is what decides w
 
 - 1 if they are the same, otherwise 0.
 
+## `type_equal`
+
+```c
+static int type_equal(const Type *a, const Type *b);
+```
+
+Compares two types. There are no implicit conversions, so this is what decides whether a value fits. A number's range is left out at the
+top, since a value is a copy, and adopt checks a range type's range itself. Inside an array or behind a pointer it counts.
+
+
+**Parameters**
+
+- a - one type
+- b - the other
+
+
+**Return value**
+
+- 1 if they are the same, otherwise 0.
+
+## `range_holds`
+
+```c
+static int range_holds(const Type *outer, const Type *inner);
+```
+
+Tests whether every value of one type is a value of another of the same kind. Only the ranges differ: a type with no range holds any range,
+and a range type holds a range inside its own.
+
+
+**Parameters**
+
+- outer - the type that has to hold the values
+- inner - the type they come from
+
+
+**Return value**
+
+- 1 if it holds them, otherwise 0.
+
 ## `borrow_fits`
 
 ```c
-static int borrow_fits(const Type *param, const Type *arg);
+static int borrow_fits(const Type *param, const Type *arg, int edit);
 ```
 
 Tests whether a value can be borrowed by a parameter. It is the same type, or param leaves out the length of an array
-with the same elements.
+with the same elements. A range has to match exactly for edit, since the function writes through the borrow and the owner
+keeps its promise. A read borrow can be wider than what it borrows, or have no range at all.
 
 
 **Parameters**
 
 - param - the parameter's type
 - arg   - the argument's type
+- edit  - 1 for an edit parameter
 
 
 **Return value**
@@ -237,13 +280,94 @@ Works out an array's length, which has to be known at compile time. A label gets
 
 - A compile error if it is not a constant, or not above 0.
 
+## `constant_bound`
+
+```c
+static int64_t constant_bound(Checker *c, Node *n);
+```
+
+Works out one end of a range type, which has to be known at compile time.
+
+
+**Parameters**
+
+- c - the checker
+- n - the expression
+
+
+**Return value**
+
+- The number.
+
+
+**Errors**
+
+- A compile error if it is not a constant that fits in 64 bits.
+
+## `zero_fits`
+
+```c
+static int zero_fits(const Type *t);
+```
+
+Tests whether memory that starts at zero holds a valid value of a type. It does unless the type is a range that leaves 0 out, which matters
+wherever memory is cleared rather than written: arrays, struct fields, globals with no initial value, and what alloc gives.
+
+
+**Parameters**
+
+- t - the type
+
+
+**Return value**
+
+- 1 if zero is a value of it, otherwise 0.
+
+## `plain`
+
+```c
+static Type *plain(Type *t);
+```
+
+Gives a range type's type without its range, which is the type of arithmetic on it: x + 1 is not promised to stay in x's range.
+
+
+**Parameters**
+
+- t - the type
+
+
+**Return value**
+
+- The same type with no range, or t itself if it has none.
+
+## `type_has_range`
+
+```c
+static int type_has_range(const Type *t);
+```
+
+Tests whether a range type is anywhere in a type: itself, its elements, what it points at, or a struct's fields. A host writes memory
+without the checker seeing it, so nothing it touches can carry a promise.
+
+
+**Parameters**
+
+- t - the type
+
+
+**Return value**
+
+- 1 if there is one, otherwise 0.
+
 ## `type_of`
 
 ```c
 static Type *type_of(Checker *c, const Node *n);
 ```
 
-Turns a written type into a Type. u8[H][W] is H arrays of W bytes.
+Turns a written type into a Type. u8[H][W] is H arrays of W bytes, and i64 in 0..100 is a range type, from 0 to 99, which is never
+Undefined.
 
 
 **Parameters**
@@ -259,7 +383,8 @@ Turns a written type into a Type. u8[H][W] is H arrays of W bytes.
 
 **Errors**
 
-- A compile error for a struct that does not exist, or an array of void.
+- A compile error for a struct that does not exist, or an array of void. A range has to be of an integer type, not modulo, not empty, inside
+- the type, and has to hold 0 for an array's elements, which start cleared.
 
 ## `safe_add`
 
@@ -330,7 +455,7 @@ static void value_of_type(Value *v, Type *t, int proved);
 ```
 
 Describes a value of a type about which nothing more is known. A proved number of a narrow type has its type's range, and
-anything that cannot hold Undefined is always proved.
+anything that cannot hold Undefined is always proved, a range type with its range.
 
 
 **Parameters**
@@ -369,8 +494,8 @@ implicit conversions, so anything else is an error.
 
 **Errors**
 
-- A compile error for a literal that does not fit the type, Undefined given to a type that cannot hold it, or any other
-- mismatch, which needs an as.
+- A compile error for a literal that does not fit the type, Undefined given to a type that cannot hold it, a value not proved inside a
+- range type's range, or any other mismatch, which needs an as.
 
 ## `find_var`
 
@@ -1075,7 +1200,7 @@ is not proved afterwards unless the range shows it cannot overflow. An unsigned 
 
 **Errors**
 
-- A compile error for anything but an integer, or something read-only.
+- A compile error for anything but an integer, something read-only, or a range type that could step outside its range.
 
 ## `check_if`
 

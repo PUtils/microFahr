@@ -21,6 +21,7 @@ The compiler's own functions are documented in [docs/internals](../internals/REA
 - [`struct`](struct.md)
 - [Pointers: `*`, `&`, `ptr`, `adr`](ptr.md)
 - [`modulo`](modulo.md)
+- [Range types, `T in from..to`](range.md)
 
 ## Keywords and statements
 

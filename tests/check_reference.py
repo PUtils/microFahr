@@ -22,7 +22,7 @@ SYMBOL_PAGE = {"..": "in", "++": "increment", "--": "increment", "==": "equal", 
                "<<": "bitwise", ">>": "bitwise", "(": "call", ")": "call", "{": "if", "}": "if", "[": "index-operator", "]": "index-operator",
                ",": "call", ";": "assign", ".": "member", "?": "undefined", "=": "assign", "<": "less", ">": "greater", "+": "add", "-": "subtract",
                "*": "multiply", "/": "divide", "%": "remainder", "&": "and", "|": "or", "!": "not", "^": "bitwise"}
-REQUIRED = ["arrays", "labels", "operators", "proof", "names", "literals", "comments", "main", "free"]
+REQUIRED = ["arrays", "labels", "operators", "proof", "names", "literals", "comments", "main", "free", "range"]
 
 
 def main():

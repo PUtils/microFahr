@@ -90,7 +90,7 @@ static void gen_block(Gen *g, const Node *block);
 static void gen_dead(Gen *g, int reg);
 static int64_t size_of(Gen *g, const Node *at, const Type *t);
 
-static Type WORD_I64 = {TY_I64, NULL, 0, NULL, 0};
+static Type WORD_I64 = {TY_I64, NULL, 0, NULL, 0, 0, 0, 0};
 
 /* fail
  *

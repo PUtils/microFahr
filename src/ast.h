@@ -15,7 +15,7 @@ typedef enum {
     N_FUNC,     /* text: name. a: return type. b: first param. c: body */
     N_PARAM,    /* text: name. a: type. flag: PASS_ value */
     N_TYPE,     /* text: base type, or ptr for a pointer, whose target is b. flag: 1 for modulo.
-                   a: first dimension, an expression or N_UNSIZED */
+                   a: first dimension, an expression or N_UNSIZED. c, d: a range type's from and to, or NULL */
     N_UNSIZED,  /* the [] of an array borrow */
     N_BLOCK,    /* a: first statement */
     N_IF,       /* a: condition. b: then. c: else or NULL */
@@ -62,6 +62,9 @@ typedef struct Type {
     int64_t len;            /* TY_ARRAY: the length, or -1 for an unsized borrow */
     const struct Node *def; /* TY_STRUCT: the N_STRUCT */
     int modulo;             /* an unsigned type whose arithmetic wraps, instead of having to be proved not to */
+    int has_range;          /* a range type: never Undefined, and always from lo to hi */
+    int64_t lo;
+    int64_t hi;             /* inclusive, so from..to is lo = from, hi = to - 1 */
 } Type;
 
 typedef struct Node {

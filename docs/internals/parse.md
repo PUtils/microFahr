@@ -376,13 +376,38 @@ Parses a whole expression. or, or its other spelling |, binds loosest.
 
 - a + b * c as u8 == d or e parses as ((a + (b * (c as u8))) == d) or e.
 
+## `parse_bound`
+
+```c
+static Node *parse_bound(Parser *ps);
+```
+
+Parses one end of a range type: a number, a negative number, or an expression in parentheses. Nothing wider, so that i8 in 0..100[64] is a
+range and then an array's length, not an index.
+
+
+**Parameters**
+
+- ps - the parser
+
+
+**Return value**
+
+- The node.
+
+
+**Errors**
+
+- A compile error for anything else.
+
 ## `parse_type`
 
 ```c
 static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer);
 ```
 
-Parses a type: modulo if its arithmetic wraps, a base type, then any number of array dimensions, then any number of * or ptr, which mean the same.
+Parses a type: modulo if its arithmetic wraps, a base type, then in from..to for a range type, then any number of array dimensions, then any
+number of * or ptr, which mean the same.
 
 
 **Parameters**
@@ -404,7 +429,7 @@ Parses a type: modulo if its arithmetic wraps, a base type, then any number of a
 
 **Example**
 
-- u8[H][W], read u8[] text, u8[] *buffer, Point ptr p, modulo u64 seed.
+- u8[H][W], read u8[] text, u8[] *buffer, Point ptr p, modulo u64 seed, i64 in 0..100 score, i8 in -100..101[64] samples.
 
 ## `parse_after_value`
 

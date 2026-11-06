@@ -275,6 +275,18 @@ PROGRAMS = [
      "if (s != 15) { ret 1; } if (v != 30000) { ret 2; } if (q != -70000) { ret 3; } i8 m = -127; i8 n = m + 0; if (n != -127) { ret 4; } ret 7; }", 7, ""),
     ("narrow values stored and loaded once proved", "global { i8[4] a; i16 g; }\ni64 main() { for (i64 i = 0; i < 4; i++) { i8 v = -100; a[i] = v; } i16 h = 32767; g = h; "
      "i8 x = a[3]; if (x is Undefined) { ret 1; } if (x != -100) { ret 2; } i16 y = g; if (y is Undefined) { ret 3; } if (y != 32767) { ret 4; } ret 7; }", 7, ""),
+    ("range types across calls", "global { u8[10] t; }\ni64 in 0..10 bucket(i64 v) { if (v is Undefined) { ret 0; } if (v in 0..10) { ret v; } ret 9; }\n"
+     "u8 at(i64 in 0..10 i) { ret t[i]; }\ni64 div(i64 a, i64 in 1..100 d) { ret a / d; }\n"
+     "i64 main() { i64 in 0..10 k = bucket(42); t[k] = 7; i64 in 0..10 j = bucket(4); t[j] = 3; ret at(k) as i64 * 10 + at(j) as i64 + div(100, 50); }", 75, ""),
+    ("narrow range arrays keep their values", "global { i8 in -100..101 [8] a; i16 in -30000..30001 [4] b; i32 in -5..6 [3] c; }\n"
+     "i64 main() { for (i64 i = 0; i < 8; i++) { a[i] = -100; } a[7] = 100; b[0] = -30000; b[3] = 30000; c[1] = -5; "
+     "i8 x = a[0]; i8 y = a[7]; i16 z = b[0]; i16 w = b[3]; i32 v = c[1]; i32 u = c[2]; "
+     "if (x != -100) { ret 1; } if (y != 100) { ret 2; } if (z != -30000) { ret 3; } if (w != 30000) { ret 4; } if (v != -5) { ret 5; } if (u != 0) { ret 6; } "
+     "i8 d = x + 27; if (d != -73) { ret 7; } ret 9; }", 9, ""),
+    ("range fields, pointers and borrows", "struct P { i8 in -50..51 x; i64 y; }\nglobal { P p; i8 in 0..100 g = 7; }\n"
+     "void bump(edit i8 in 0..100 v) { if (v < 99) { v++; } }\ni64 sum(read i8 in -50..51 [] a) { i64 t = 0; for (i64 i = 0; i < a.len; i++) { t = t + a[i] as i64; } ret t; }\n"
+     "i64 main() { p.x = -50; i8 in 0..100 *q = &g; *q = 40; bump(g); i8 in -50..51 [3] a = 0; a[0] = 20; a[2] = -3; "
+     "i8 h = g; i64 s = sum(a) else { ret 1; }; if (s != 17) { ret 2; } ret (p.x as i64 + 50) + h as i64 * 2; }", 82, ""),
     ("a narrow Undefined stays Undefined through ++ and --", "global { i8 g; }\ni64 main() { i8 a = 100; i8 b = 100; i8 x = a + b; x++; i64 r = 0; if (x is Undefined) { r = r + 1; } "
      "g = a + b; g--; if (g is Undefined) { r = r + 2; } i16 c = 30000; i16 y = c + c; y--; if (y is Undefined) { r = r + 4; } ret r; }", 7, ""),
     ("a local's slot used again", "i64 main() { i64 s = 0; { i64 a = 5; s = a; } { i64 b = 2; s = s * 10 + b; } ret s; }", 52, ""),

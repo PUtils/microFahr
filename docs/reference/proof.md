@@ -4,11 +4,11 @@
 
 ## Description
 
-The compiler tracks what is proved through the code, with no marker in the types. **A value has to be proved not to be Undefined** before use in a condition, an index, a host call's argument or a divisor.
+The compiler tracks what is proved through the code. Where it cannot follow, across a call or through memory, a [range type](range.md) carries the proof in the type. **A value has to be proved not to be Undefined** before use in a condition, an index, a host call's argument or a divisor.
 
-**Proved:** a literal, a value after a test, a counter in a recognised [for](for.md), an unsigned value, and arithmetic on proved values when their ranges show it cannot overflow.
+**Proved:** a literal, a value after a test, a counter in a recognised [for](for.md), an unsigned value, anything read from a [range type](range.md), and arithmetic on proved values when their ranges show it cannot overflow.
 
-**Not proved:** a function's parameters and results, and signed array elements and struct fields, as any of them could hold `Undefined`. A signature does not say.
+**Not proved:** a function's parameters and results, and signed array elements and struct fields, as any of them could hold `Undefined`, unless their type is a [range type](range.md).
 
 **A proof ends** when the variable is assigned, after a branch or loop that writes it, and for globals and pointers after any call.
 

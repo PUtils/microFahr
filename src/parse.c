@@ -586,11 +586,52 @@ static Node *parse_expr(Parser *ps)
     return e;
 }
 
+/* parse_bound
+ *
+ *   static Node *parse_bound(Parser *ps);
+ *
+ * Parses one end of a range type: a number, a negative number, or an expression in parentheses. Nothing wider, so that i8 in 0..100[64] is a
+ * range and then an array's length, not an index.
+ *
+ * Parameters
+ *   ps - the parser
+ *
+ * Return value
+ *   The node.
+ *
+ * Errors
+ *   A compile error for anything else.
+ */
+static Node *parse_bound(Parser *ps)
+{
+    Node *n;
+    if (at(ps, T_MINUS)) {
+        n = node(ps, N_UNARY);
+        n->text = "-";
+        ps->t = ps->t + 1;
+        n->a = parse_bound(ps);
+        return n;
+    }
+    if (accept(ps, T_LPAREN)) {
+        n = parse_expr(ps);
+        expect(ps, T_RPAREN);
+        return n;
+    }
+    if (!at(ps, T_INT) && !at(ps, T_CHAR)) {
+        fail(ps, "a range type's ends are numbers, or an expression in parentheses, so not");
+    }
+    n = node(ps, at(ps, T_INT) ? N_INT : N_CHAR);
+    n->value = ps->t->value;
+    ps->t = ps->t + 1;
+    return n;
+}
+
 /* parse_type
  *
  *   static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer);
  *
- * Parses a type: modulo if its arithmetic wraps, a base type, then any number of array dimensions, then any number of * or ptr, which mean the same.
+ * Parses a type: modulo if its arithmetic wraps, a base type, then in from..to for a range type, then any number of array dimensions, then any
+ * number of * or ptr, which mean the same.
  *
  * Parameters
  *   ps            - the parser
@@ -604,7 +645,7 @@ static Node *parse_expr(Parser *ps)
  *   A compile error if no type starts here, or for [] where it is not allowed.
  *
  * Example
- *   u8[H][W], read u8[] text, u8[] *buffer, Point ptr p, modulo u64 seed.
+ *   u8[H][W], read u8[] text, u8[] *buffer, Point ptr p, modulo u64 seed, i64 in 0..100 score, i8 in -100..101[64] samples.
  */
 static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer)
 {
@@ -624,6 +665,12 @@ static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer)
     ps->t = ps->t + 1;
     if (at(ps, T_QUESTION)) {
         fail(ps, "there is no ? here, so not|handle Undefined with is Undefined, else or skip");
+    }
+    /* A range type. Not after as or in a cast, where in is the test. */
+    if (allow_pointer && accept(ps, T_IN)) {
+        n->c = parse_bound(ps);
+        expect(ps, T_DOTDOT);
+        n->d = parse_bound(ps);
     }
     while (at(ps, T_LBRACKET)) {
         Node *d;
@@ -1181,7 +1228,7 @@ void dump_node(const Node *n)
     case N_FIELD: printf("(field "); dump_node(n->a); printf(" %s)", n->text); break;
     case N_FUNC: printf("(func "); dump_node(n->a); printf(" %s (", n->text); dump_list(n->b); printf(") "); dump_node(n->c); printf(")"); break;
     case N_PARAM: printf("(%s ", n->flag == PASS_READ ? "read" : n->flag == PASS_EDIT ? "edit" : "value"); dump_node(n->a); printf(" %s)", n->text); break;
-    case N_TYPE: printf("(type %s%s", n->flag ? "modulo " : "", n->text); if (n->b != NULL) { printf(" "); dump_node(n->b); } dump_list(n->a); printf(")"); break;
+    case N_TYPE: printf("(type %s%s", n->flag ? "modulo " : "", n->text); if (n->c != NULL) { printf(" in "); dump_node(n->c); printf(".."); dump_node(n->d); } if (n->b != NULL) { printf(" "); dump_node(n->b); } dump_list(n->a); printf(")"); break;
     case N_UNSIZED: printf("[]"); break;
     case N_BLOCK: printf("(block"); dump_list(n->a); printf(")"); break;
     case N_IF: printf("(if "); dump_node(n->a); printf(" "); dump_node(n->b); printf(" "); dump_node(n->c); printf(")"); break;

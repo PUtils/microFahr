@@ -55,21 +55,21 @@ static void check_wrapping(Checker *c, Node *n, Value *out, const Type *dest);
 static void check_block(Checker *c, Node *block);
 static void check_statement(Checker *c, Node *n);
 
-static Type T_I8 = {TY_I8, NULL, 0, NULL, 0};
-static Type T_I16 = {TY_I16, NULL, 0, NULL, 0};
-static Type T_I32 = {TY_I32, NULL, 0, NULL, 0};
-static Type T_I64 = {TY_I64, NULL, 0, NULL, 0};
-static Type T_U8 = {TY_U8, NULL, 0, NULL, 0};
-static Type T_U16 = {TY_U16, NULL, 0, NULL, 0};
-static Type T_U32 = {TY_U32, NULL, 0, NULL, 0};
-static Type T_U64 = {TY_U64, NULL, 0, NULL, 0};
-static Type T_F64 = {TY_F64, NULL, 0, NULL, 0};
-static Type T_BOOL = {TY_BOOL, NULL, 0, NULL, 0};
-static Type T_VOID = {TY_VOID, NULL, 0, NULL, 0};
-static Type T_LITERAL = {TY_LITERAL, NULL, 0, NULL, 0};
-static Type T_FLOAT_LITERAL = {TY_FLOAT_LITERAL, NULL, 0, NULL, 0};
-static Type TYPE_UNDEFINED = {TY_UNDEFINED, NULL, 0, NULL, 0};
-static Type TYPE_STRING = {TY_STRING, NULL, 0, NULL, 0};
+static Type T_I8 = {TY_I8, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_I16 = {TY_I16, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_I32 = {TY_I32, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_I64 = {TY_I64, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_U8 = {TY_U8, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_U16 = {TY_U16, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_U32 = {TY_U32, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_U64 = {TY_U64, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_F64 = {TY_F64, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_BOOL = {TY_BOOL, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_VOID = {TY_VOID, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_LITERAL = {TY_LITERAL, NULL, 0, NULL, 0, 0, 0, 0};
+static Type T_FLOAT_LITERAL = {TY_FLOAT_LITERAL, NULL, 0, NULL, 0, 0, 0, 0};
+static Type TYPE_UNDEFINED = {TY_UNDEFINED, NULL, 0, NULL, 0, 0, 0, 0};
+static Type TYPE_STRING = {TY_STRING, NULL, 0, NULL, 0, 0, 0, 0};
 
 /* err
  *
@@ -153,10 +153,13 @@ static int is_integer(const Type *t)
  *   t - the type
  *
  * Return value
- *   1 for a signed integer or a pointer, otherwise 0.
+ *   1 for a signed integer or a pointer, otherwise 0. A range type never holds Undefined.
  */
 static int can_be_undefined(const Type *t)
 {
+    if (t->has_range) {
+        return 0;
+    }
     return is_signed(t) || t->kind == TY_PTR;
 }
 
@@ -164,7 +167,7 @@ static int can_be_undefined(const Type *t)
  *
  *   static int type_limits(const Type *t, int64_t *lo, int64_t *hi);
  *
- * Gives the numbers a type holds. For a signed type the lowest pattern is Undefined, so the range is symmetric.
+ * Gives the numbers a type holds. For a signed type the lowest pattern is Undefined, so the range is symmetric. A range type holds its range.
  *
  * Parameters
  *   t  - the type
@@ -176,6 +179,11 @@ static int can_be_undefined(const Type *t)
  */
 static int type_limits(const Type *t, int64_t *lo, int64_t *hi)
 {
+    if (t->has_range) {
+        *lo = t->lo;
+        *hi = t->hi;
+        return 1;
+    }
     switch (t->kind) {
     case TY_I8: *lo = -127; *hi = 127; return 1;
     case TY_I16: *lo = -32767; *hi = 32767; return 1;
@@ -236,15 +244,47 @@ static const char *type_name(const Type *t)
         snprintf(s, 256, "%s *", type_name(t->elem));
         return s;
     }
-    snprintf(s, 256, "%s%s", t->modulo ? "modulo " : "", base);
+    if (t->has_range) {
+        snprintf(s, 256, "%s in %lld..%lld", base, (long long)t->lo, (long long)t->hi + 1);
+    } else {
+        snprintf(s, 256, "%s%s", t->modulo ? "modulo " : "", base);
+    }
     return s;
+}
+
+/* same_type
+ *
+ *   static int same_type(const Type *a, const Type *b);
+ *
+ * Compares two types exactly, ranges included. This is the test for what is inside an array or behind a pointer, since whatever is written
+ * through one has to keep the other's promise.
+ *
+ * Parameters
+ *   a - one type
+ *   b - the other
+ *
+ * Return value
+ *   1 if they are the same, otherwise 0.
+ */
+static int same_type(const Type *a, const Type *b)
+{
+    if (a->kind != b->kind || a->has_range != b->has_range || (a->has_range && (a->lo != b->lo || a->hi != b->hi))) {
+        return 0;
+    }
+    switch (a->kind) {
+    case TY_STRUCT: return a->def == b->def;
+    case TY_PTR: return same_type(a->elem, b->elem);
+    case TY_ARRAY: return a->len == b->len && same_type(a->elem, b->elem);
+    default: return 1;
+    }
 }
 
 /* type_equal
  *
  *   static int type_equal(const Type *a, const Type *b);
  *
- * Compares two types. There are no implicit conversions, so this is what decides whether a value fits.
+ * Compares two types. There are no implicit conversions, so this is what decides whether a value fits. A number's range is left out at the
+ * top, since a value is a copy, and adopt checks a range type's range itself. Inside an array or behind a pointer it counts.
  *
  * Parameters
  *   a - one type
@@ -260,32 +300,71 @@ static int type_equal(const Type *a, const Type *b)
     }
     switch (a->kind) {
     case TY_STRUCT: return a->def == b->def;
-    case TY_PTR: return type_equal(a->elem, b->elem);
-    case TY_ARRAY: return a->len == b->len && type_equal(a->elem, b->elem);
+    case TY_PTR: return same_type(a->elem, b->elem);
+    case TY_ARRAY: return a->len == b->len && same_type(a->elem, b->elem);
     default: return 1;
     }
 }
 
+/* range_holds
+ *
+ *   static int range_holds(const Type *outer, const Type *inner);
+ *
+ * Tests whether every value of one type is a value of another of the same kind. Only the ranges differ: a type with no range holds any range,
+ * and a range type holds a range inside its own.
+ *
+ * Parameters
+ *   outer - the type that has to hold the values
+ *   inner - the type they come from
+ *
+ * Return value
+ *   1 if it holds them, otherwise 0.
+ */
+static int range_holds(const Type *outer, const Type *inner)
+{
+    if (!outer->has_range) {
+        return 1;
+    }
+    return inner->has_range && inner->lo >= outer->lo && inner->hi <= outer->hi;
+}
+
 /* borrow_fits
  *
- *   static int borrow_fits(const Type *param, const Type *arg);
+ *   static int borrow_fits(const Type *param, const Type *arg, int edit);
  *
  * Tests whether a value can be borrowed by a parameter. It is the same type, or param leaves out the length of an array
- * with the same elements.
+ * with the same elements. A range has to match exactly for edit, since the function writes through the borrow and the owner
+ * keeps its promise. A read borrow can be wider than what it borrows, or have no range at all.
  *
  * Parameters
  *   param - the parameter's type
  *   arg   - the argument's type
+ *   edit  - 1 for an edit parameter
  *
  * Return value
  *   1 if it fits, otherwise 0.
  */
-static int borrow_fits(const Type *param, const Type *arg)
+static int borrow_fits(const Type *param, const Type *arg, int edit)
 {
+    const Type *p = param;
+    const Type *a = arg;
     if (param->kind == TY_ARRAY && param->len < 0) {
-        return arg->kind == TY_ARRAY && type_equal(param->elem, arg->elem);
+        if (arg->kind != TY_ARRAY) {
+            return 0;
+        }
+        p = param->elem;
+        a = arg->elem;
+    } else if (param->kind == TY_ARRAY) {
+        if (arg->kind != TY_ARRAY || arg->len != param->len) {
+            return 0;
+        }
+        p = param->elem;
+        a = arg->elem;
     }
-    return type_equal(param, arg);
+    if (edit || p->kind == TY_ARRAY || p->kind == TY_PTR) {
+        return same_type(p, a);
+    }
+    return type_equal(p, a) && range_holds(p, a);
 }
 
 /* new_type
@@ -310,6 +389,7 @@ static Type *new_type(TypeKind kind, Type *elem, int64_t len, const Node *def)
         fprintf(stderr, "out of memory\n");
         exit(1);
     }
+    memset(t, 0, sizeof(Type));
     t->kind = kind;
     t->elem = elem;
     t->len = len;
@@ -371,11 +451,119 @@ static int64_t constant_length(Checker *c, Node *n)
     return v.lo;
 }
 
+/* constant_bound
+ *
+ *   static int64_t constant_bound(Checker *c, Node *n);
+ *
+ * Works out one end of a range type, which has to be known at compile time.
+ *
+ * Parameters
+ *   c - the checker
+ *   n - the expression
+ *
+ * Return value
+ *   The number.
+ *
+ * Errors
+ *   A compile error if it is not a constant that fits in 64 bits.
+ */
+static int64_t constant_bound(Checker *c, Node *n)
+{
+    Value v;
+    check_expr(c, n, &v);
+    if (v.type->kind != TY_LITERAL || v.is_big || !v.has_range) {
+        err(c, n, "a range type's ends have to be constants", NULL);
+    }
+    n->type = &T_I64;
+    return v.lo;
+}
+
+/* zero_fits
+ *
+ *   static int zero_fits(const Type *t);
+ *
+ * Tests whether memory that starts at zero holds a valid value of a type. It does unless the type is a range that leaves 0 out, which matters
+ * wherever memory is cleared rather than written: arrays, struct fields, globals with no initial value, and what alloc gives.
+ *
+ * Parameters
+ *   t - the type
+ *
+ * Return value
+ *   1 if zero is a value of it, otherwise 0.
+ */
+static int zero_fits(const Type *t)
+{
+    return !t->has_range || (t->lo <= 0 && t->hi >= 0);
+}
+
+/* plain
+ *
+ *   static Type *plain(Type *t);
+ *
+ * Gives a range type's type without its range, which is the type of arithmetic on it: x + 1 is not promised to stay in x's range.
+ *
+ * Parameters
+ *   t - the type
+ *
+ * Return value
+ *   The same type with no range, or t itself if it has none.
+ */
+static Type *plain(Type *t)
+{
+    if (!t->has_range) {
+        return t;
+    }
+    switch (t->kind) {
+    case TY_I8: return &T_I8;
+    case TY_I16: return &T_I16;
+    case TY_I32: return &T_I32;
+    case TY_I64: return &T_I64;
+    case TY_U8: return &T_U8;
+    case TY_U16: return &T_U16;
+    case TY_U32: return &T_U32;
+    case TY_U64: return &T_U64;
+    default: return t;
+    }
+}
+
+/* type_has_range
+ *
+ *   static int type_has_range(const Type *t);
+ *
+ * Tests whether a range type is anywhere in a type: itself, its elements, what it points at, or a struct's fields. A host writes memory
+ * without the checker seeing it, so nothing it touches can carry a promise.
+ *
+ * Parameters
+ *   t - the type
+ *
+ * Return value
+ *   1 if there is one, otherwise 0.
+ */
+static int type_has_range(const Type *t)
+{
+    const Node *f;
+    if (t->has_range) {
+        return 1;
+    }
+    if (t->kind == TY_ARRAY || t->kind == TY_PTR) {
+        return type_has_range(t->elem);
+    }
+    if (t->kind == TY_STRUCT) {
+        for (f = t->def->a; f != NULL; f = f->next) {
+            if (f->type != NULL && type_has_range(f->type)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* type_of
  *
  *   static Type *type_of(Checker *c, const Node *n);
  *
- * Turns a written type into a Type. u8[H][W] is H arrays of W bytes.
+ * Turns a written type into a Type. u8[H][W] is H arrays of W bytes, and i64 in 0..100 is a range type, from 0 to 99, which is never
+ * Undefined.
  *
  * Parameters
  *   c - the checker
@@ -385,7 +573,8 @@ static int64_t constant_length(Checker *c, Node *n)
  *   The type.
  *
  * Errors
- *   A compile error for a struct that does not exist, or an array of void.
+ *   A compile error for a struct that does not exist, or an array of void. A range has to be of an integer type, not modulo, not empty, inside
+ *   the type, and has to hold 0 for an array's elements, which start cleared.
  */
 static Type *type_of(Checker *c, const Node *n)
 {
@@ -429,6 +618,35 @@ static Type *type_of(Checker *c, const Node *n)
         }
         base = new_type(base->kind, NULL, 0, NULL);
         base->modulo = 1;
+    }
+    if (n->c != NULL) {
+        int64_t from = constant_bound(c, n->c);
+        int64_t to = constant_bound(c, n->d);
+        int64_t tlo;
+        int64_t thi;
+        if (!is_integer(base)) {
+            err(c, n, "only an integer type can have a range, not", s);
+        }
+        if (base->modulo) {
+            err(c, n, "a modulo type wraps, so it cannot also have a range", NULL);
+        }
+        if (to <= from) {
+            err(c, n, "this range is empty:|the end comes after the start, and is left out, so 0..10 is 0 to 9", NULL);
+        }
+        if (!type_limits(base, &tlo, &thi)) {
+            tlo = 0;
+            thi = I64_MAX;
+        }
+        if (from < tlo || to - 1 > thi) {
+            err(c, n, "this range does not fit in", s);
+        }
+        base = new_type(base->kind, NULL, 0, NULL);
+        base->has_range = 1;
+        base->lo = from;
+        base->hi = to - 1;
+    }
+    if (count > 0 && !zero_fits(base)) {
+        err(c, n, "an array's elements start at 0, and this range leaves 0 out:|start the range at or below 0", NULL);
     }
     while (count > 0) {
         count = count - 1;
@@ -533,7 +751,7 @@ static int range_op(char op, const Value *a, const Value *b, int64_t *lo, int64_
  *   static void value_of_type(Value *v, Type *t, int proved);
  *
  * Describes a value of a type about which nothing more is known. A proved number of a narrow type has its type's range, and
- * anything that cannot hold Undefined is always proved.
+ * anything that cannot hold Undefined is always proved, a range type with its range.
  *
  * Parameters
  *   v      - receives the description
@@ -550,7 +768,7 @@ static void value_of_type(Value *v, Type *t, int proved)
     memset(v, 0, sizeof(Value));
     v->type = t;
     v->proved = can_be_undefined(t) ? proved : 1;
-    if (v->proved && type_limits(t, &lo, &hi) && t->kind != TY_I64) {
+    if (v->proved && type_limits(t, &lo, &hi) && (t->kind != TY_I64 || t->has_range)) {
         v->has_range = 1;
         v->lo = lo;
         v->hi = hi;
@@ -574,13 +792,25 @@ static void value_of_type(Value *v, Type *t, int proved)
  *   None.
  *
  * Errors
- *   A compile error for a literal that does not fit the type, Undefined given to a type that cannot hold it, or any other
- *   mismatch, which needs an as.
+ *   A compile error for a literal that does not fit the type, Undefined given to a type that cannot hold it, a value not proved inside a
+ *   range type's range, or any other mismatch, which needs an as.
  */
 static void adopt(const Checker *c, const Node *n, Value *v, Type *want)
 {
     int64_t lo;
     int64_t hi;
+    if (want->has_range && v->type->kind != TY_LITERAL && v->type->kind != TY_UNDEFINED) {
+        /* Static: a buffer here changes adopt's frame size, and CompCert 3.18 on arm64 can bus-error on entry to some frame sizes. */
+        static char message[200];
+        adopt(c, n, v, plain(want));
+        if (!v->proved || !v->has_range || v->lo < want->lo || v->hi > want->hi) {
+            snprintf(message, sizeof message, "this is not proved to be inside %s|test it first, like if (x in %lld..%lld)", type_name(want),
+                     (long long)want->lo, (long long)want->hi + 1);
+            err(c, n, message, NULL);
+        }
+        v->type = want;
+        return;
+    }
     if (v->type->kind == TY_LITERAL) {
         if (want->kind == TY_F64) {
             v->type = want;
@@ -590,10 +820,10 @@ static void adopt(const Checker *c, const Node *n, Value *v, Type *want)
             err(c, n, "a number cannot be", type_name(want));
         }
         if (v->is_big) {
-            if (want->kind != TY_U64) {
+            if (want->kind != TY_U64 || want->has_range) {
                 err(c, n, "this number does not fit in", type_name(want));
             }
-        } else if (want->kind == TY_U64) {
+        } else if (want->kind == TY_U64 && !want->has_range) {
             if (v->lo < 0) {
                 err(c, n, "this number does not fit in", type_name(want));
             }
@@ -1254,7 +1484,7 @@ static void check_call(Checker *c, Node *n, Value *out)
             if (root == NULL) {
                 err(c, arg, "only something with a place in memory can be borrowed", NULL);
             }
-            if (!borrow_fits(want, v.type)) {
+            if (!borrow_fits(want, v.type, param->flag == PASS_EDIT)) {
                 char message[320];
                 snprintf(message, sizeof message, "this is %s, and it needs to be", type_name(v.type));
                 err(c, arg, message, type_name(want));
@@ -1457,6 +1687,8 @@ static void check_arith(Checker *c, Node *n, Value *a, Value *b, Value *out)
         return;
     }
     b_big = b->is_big;
+    a->type = plain(a->type);
+    b->type = plain(b->type);
     if (a->type->kind == TY_LITERAL || a->type->kind == TY_FLOAT_LITERAL) {
         adopt(c, n->a, a, b->type);
     } else {
@@ -1568,6 +1800,8 @@ static void check_binary(Checker *c, Node *n, Value *out)
             n->type = &T_BOOL;
             return;
         }
+        a.type = plain(a.type);
+        b.type = plain(b.type);
         if (a.type->kind == TY_LITERAL || a.type->kind == TY_FLOAT_LITERAL) {
             adopt(c, n->a, &a, b.type);
             n->a->type = b.type;
@@ -1810,13 +2044,14 @@ static void check_expr_node(Checker *c, Node *n, Value *out)
             err(c, n, "only a signed number can be negated, not", type_name(v.type));
         }
         *out = v;
+        out->type = plain(v.type);
         out->below = NULL;
         out->len_of = NULL;
         if (v.has_range) {
             out->lo = -v.hi;
             out->hi = -v.lo;
         }
-        n->type = v.type;
+        n->type = out->type;
         return;
     case N_BINARY:
         check_binary(c, n, out);
@@ -1867,6 +2102,9 @@ static void check_expr_node(Checker *c, Node *n, Value *out)
     }
     case N_ALLOC: {
         Type *elem = type_of(c, n->a);
+        if (!zero_fits(elem)) {
+            err(c, n->a, "alloc gives cleared memory, and this range leaves 0 out:|start the range at or below 0", NULL);
+        }
         check_expr(c, n->b, &v);
         if (v.type->kind != TY_LITERAL && !is_integer(v.type)) {
             err(c, n->b, "alloc's count has to be an integer, not", type_name(v.type));
@@ -2085,7 +2323,7 @@ static void check_assign(Checker *c, Node *n)
  *   None.
  *
  * Errors
- *   A compile error for anything but an integer, or something read-only.
+ *   A compile error for anything but an integer, something read-only, or a range type that could step outside its range.
  */
 static void check_step(Checker *c, Node *n)
 {
@@ -2121,6 +2359,12 @@ static void check_step(Checker *c, Node *n)
             }
             return;
         }
+    }
+    if (v.type->has_range) {
+        static char message[200];   /* static for the reason in adopt */
+        snprintf(message, sizeof message, "this could step outside %s|test it first, like if (x %s %lld)", type_name(v.type),
+                 n->text[0] == '+' ? "<" : ">", (long long)(n->text[0] == '+' ? v.type->hi : v.type->lo));
+        err(c, n->a, message, NULL);
     }
     if (is_unsigned(v.type) && !v.type->modulo) {
         err(c, n->a, "this could wrap past the ends of|prove it fits first, like if (x < 100), or declare it modulo if it is meant to wrap", type_name(v.type));
@@ -2572,6 +2816,9 @@ static void declare_items(Checker *c)
             for (f = n->a; f != NULL; f = f->next) {
                 Node *g;
                 f->type = type_of(c, f->a);
+                if (!zero_fits(f->type)) {
+                    err(c, f, "a struct's fields start at 0, and this range leaves 0 out:|start the range at or below 0", f->text);
+                }
                 if (f->type->kind == TY_STRUCT && f->type->def == n) {
                     err(c, f, "a struct cannot hold itself by value:|hold a pointer to it instead, like Node *next;", n->text);
                 }
@@ -2589,11 +2836,20 @@ static void declare_items(Checker *c)
             n->a->type = type_of(c, n->a);
             for (p = n->b; p != NULL; p = p->next) {
                 p->type = type_of(c, p->a);
+                if (n->kind == N_HOST && type_has_range(p->type)) {
+                    err(c, p, "a host's parameters cannot have a range, as the host is outside what is proved:|give the host the plain type", p->text);
+                }
+            }
+            if (n->kind == N_HOST && type_has_range(n->a->type)) {
+                err(c, n->a, "a host's result cannot have a range, as the host is outside what is proved:|test what it gives instead", NULL);
             }
         } else if (n->kind == N_GVAR) {
             Var *v;
             Value init;
             n->type = type_of(c, n->a);
+            if (n->b == NULL && !zero_fits(n->type)) {
+                err(c, n, "a global with no initial value starts at 0, and this range leaves 0 out:|give it one, like = 1", n->text);
+            }
             v = add_var(c, n, n->text, n->type);
             v->is_global = 1;
             forget_var(v);

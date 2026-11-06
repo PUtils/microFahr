@@ -26,7 +26,7 @@ The executable holds the program as nanoFahr bytecode, together with nanoFahr's 
 Every source file is named on one command line and compiled together, in the order given.
 They share one namespace and one set of labels. There are no object files and no linker.
 .PP
-A program that cannot be proved safe does not compile: an array index has to be proved in range, a divisor proved not zero, a signed value proved not Undefined before a comparison, unsigned arithmetic proved not to wrap unless it is modulo, and a pointer proved alive before use.
+A program that cannot be proved safe does not compile: an array index has to be proved in range, a divisor proved not zero, a signed value proved not Undefined before a comparison, unsigned arithmetic proved not to wrap unless it is modulo, and a pointer proved alive before use. A range type, such as i64 in 0..100, carries a proof across a call or into memory: every write to it is proved inside the range, and every read is proved.
 .PP
 The stack is sized from the program itself: the compiler works out the deepest its calls can go, so it can never run out. That is why recursion is refused.
 .SH OPTIONS
