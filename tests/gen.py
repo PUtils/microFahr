@@ -90,7 +90,9 @@ def arithmetic_program():
     """Globals carry the operands, so nothing can be worked out in advance, and every load and store of each type is on the path."""
     out = ["global {"]
     for t in list(SIGNED) + list(UNSIGNED):
-        out.append(f"    {t} a_{t}; {t} b_{t};")
+        # Unsigned operands are modulo, as the model wraps them. Plain unsigned arithmetic has to be proved not to wrap.
+        mod = "modulo " if t in UNSIGNED else ""
+        out.append(f"    {mod}{t} a_{t}; {mod}{t} b_{t};")
     out.append("}")
     case = 0
     names = []
@@ -218,10 +220,9 @@ PROGRAMS = [
     ("a global's initial values", "global { i64 a = 3; u8 b = 200; i8 c = -5; bool d = true; u64 e = 88172645463325252; f64 f = 1.5; i32 g; }\n"
      "i64 main() { i64 a2 = a; if (a2 is Undefined) { ret 1; } if (a2 != 3) { ret 1; } if (b != 200) { ret 2; } i8 c2 = c; if (c2 is Undefined) { ret 3; } if (c2 != -5) { ret 3; } if (not d) { ret 4; }"
      " if (e != 88172645463325252) { ret 5; } if (f != 1.5) { ret 6; } i32 g2 = g; if (g2 is Undefined) { ret 7; } if (g2 != 0) { ret 7; } ret 42; }", 42, ""),
-    ("recursion", "i64 fact(i64 n) { if (n is Undefined) { ret n; } if (n <= 1) { ret 1; } i64 r = fact(n - 1) else { ret Undefined; }; ret n * r; }\n"
-     "i64 main() { i64 r = fact(5) else { ret 1; }; ret r; }", 120, ""),
-    ("recursion and temporaries", "i64 f(i64 n) { if (n is Undefined) { ret n; } if (n <= 0) { ret 0; } i64 m = n - 1 else { ret 0; }; ret n + f(m) * 2 - f(m); }\n"
-     "i64 main() { i64 r = f(6) else { ret 1; }; ret r; }", 21, ""),
+    ("a chain of calls", "i64 c(i64 n) { ret n * 2; }\ni64 b(i64 n) { i64 r = c(n) else { ret 0; }; ret r + 1; }\ni64 a(i64 n) { i64 r = b(n) else { ret 0; }; ret r * 3; }\n"
+     "i64 main() { i64 r = a(5) else { ret 1; }; ret r; }", 33, ""),
+    ("calls among temporaries", "i64 one() { ret 1; }\ni64 two() { ret one() + one(); }\ni64 main() { i64 r = two() * 10 + one() * two() + two() else { ret 1; }; ret r; }", 24, ""),
     ("arguments past the registers", "i64 f(i64 a, i64 b, i64 c, i64 d, i64 e, i64 f2, i64 g, i64 h) { ret a + b * 2 + c * 3 + d * 4 + e * 5 + f2 * 6 + g * 7 + h * 8; }\n"
      "i64 main() { i64 r = f(1, 2, 3, 4, 5, 6, 7, 8) else { ret 1; }; ret r; }", 204, ""),
     ("narrow arguments past the registers", "i64 f(i64 a, i64 b, i64 c, i64 d, i64 e, i8 g, u8 h) { if (g is Undefined) { ret 100; } ret g as i64 + h as i64; }\n"
@@ -258,7 +259,7 @@ PROGRAMS = [
     ("break and continue", "i64 main() { i64 s = 0; for (i64 i = 0; i < 10; i++) { if (i == 2) { continue; } if (i == 5) { break; } s = s * 10 + i; } ret s; }", 134, ""),
     ("nested loops, and a while", "i64 main() { i64 s = 0; i64 k = 0; while (true) { if (k is Undefined) { ret 1; } if (k >= 3) { break; } for (i64 i = 0; i < 4; i++) { if (i == 2) { break; } s = s + 1; } k = k + 1; } ret s; }", 6, ""),
     ("counting down", "i64 main() { i64 s = 0; for (i64 i = 3; i >= 1; i--) { s = s * 10 + i; } ret s; }", 321 % 256, ""),
-    ("++ and -- at every width", "global { i8 a = 126; u8 b = 255; u16 c; i64 d; }\ni64 main() { a++; b++; c--; d--; a++; i8 x = a; if (not (x is Undefined)) { ret 1; } if (b != 0) { ret 2; } if (c != 65535) { ret 3; } i64 e = d; if (e is Undefined) { ret 4; } if (e != -1) { ret 4; } ret 9; }", 9, ""),
+    ("++ and -- at every width", "global { i8 a = 126; modulo u8 b = 255; modulo u16 c; i64 d; }\ni64 main() { a++; b++; c--; d--; a++; i8 x = a; if (not (x is Undefined)) { ret 1; } if (b != 0) { ret 2; } if (c != 65535) { ret 3; } i64 e = d; if (e is Undefined) { ret 4; } if (e != -1) { ret 4; } ret 9; }", 9, ""),
     ("in", "i64 t(i64 v) { if (v is Undefined) { ret 0; } if (v in 2..5) { ret 1; } ret 0; }\ni64 main() { i64 a = t(1) + t(2) * 2 + t(4) * 4 + t(5) * 8 else { ret 99; }; ret a; }", 6, ""),
     ("in on unsigned", "global { u8 g = 200; }\ni64 main() { u8 v = g; if (v in 1..201) { ret 1; } ret 0; }", 1, ""),
     ("else takes Undefined", "i64 main() { i64 a = Undefined; i64 b = a else { ret 8; }; ret b; }", 8, ""),
@@ -270,9 +271,15 @@ PROGRAMS = [
     ("a pointer that is Undefined", "i64 main() { i64 *p = Undefined; if (p is Undefined) { ret 4; } ret 5; }", 4, ""),
     ("a global index keeps its proof through a call in the value", "global { i64 gi = 2; u8[4] a; }\nu8 f() { gi = 100; ret 9; }\n"
      "i64 main() { if (gi is Undefined) { ret 1; } if (gi in 0..4) { a[gi] = f(); } ret a[2] as i64; }", 9, ""),
+    ("narrow values proved to fit", "i64 main() { i8 s = 0; for (i8 i = 0; i < 10; i++) { i8 d = i * 2 - 3; s = d; } if (s is Undefined) { ret 9; } i16 w = 300; i16 v = w * 100; i32 u = 70000; i32 q = u - 140000; "
+     "if (s != 15) { ret 1; } if (v != 30000) { ret 2; } if (q != -70000) { ret 3; } i8 m = -127; i8 n = m + 0; if (n != -127) { ret 4; } ret 7; }", 7, ""),
+    ("narrow values stored and loaded once proved", "global { i8[4] a; i16 g; }\ni64 main() { for (i64 i = 0; i < 4; i++) { i8 v = -100; a[i] = v; } i16 h = 32767; g = h; "
+     "i8 x = a[3]; if (x is Undefined) { ret 1; } if (x != -100) { ret 2; } i16 y = g; if (y is Undefined) { ret 3; } if (y != 32767) { ret 4; } ret 7; }", 7, ""),
+    ("a narrow Undefined stays Undefined through ++ and --", "global { i8 g; }\ni64 main() { i8 a = 100; i8 b = 100; i8 x = a + b; x++; i64 r = 0; if (x is Undefined) { r = r + 1; } "
+     "g = a + b; g--; if (g is Undefined) { r = r + 2; } i16 c = 30000; i16 y = c + c; y--; if (y is Undefined) { r = r + 4; } ret r; }", 7, ""),
     ("a local's slot used again", "i64 main() { i64 s = 0; { i64 a = 5; s = a; } { i64 b = 2; s = s * 10 + b; } ret s; }", 52, ""),
     ("names with a dash", "i64 a-b(i64 c-d) { ret c-d + 1; }\ni64 main() { i64 r = a-b(2) else { ret 9; }; ret r; }", 3, ""),
-    ("unsigned as 64 bits, with large constants", "global { u64 s = 88172645463325252; }\ni64 main() { s = s * 6364136223846793005 + 1442695040888963407; u64 t = s / 72057594037927936; i64 r = t as i64 else { ret 1; }; ret r; }", 189, ""),
+    ("unsigned as 64 bits, with large constants", "global { modulo u64 s = 88172645463325252; }\ni64 main() { s = s * 6364136223846793005 + 1442695040888963407; u64 t = s / 72057594037927936; i64 r = t as i64 else { ret 1; }; ret r; }", 189, ""),
     ("a literal adopts a float", "global { f64 f = 1.5; }\ni64 main() { f64 g = f + 1; if (g != 2.5) { ret 1; } if (2 < g) { ret 7; } ret 3; }", 7, ""),
     ("a function ending with no ret", "global { i64 g; }\nvoid f() { g = 6; }\ni64 main() { f(); i64 v = g; if (v is Undefined) { ret 1; } ret v; }", 6, ""),
     ("casts of literals", "i64 main() { u8 a = 300 as u8; i8 b = 300 as i8; u8 c = -1 as u8; if (a != 44) { ret 1; } if (not (b is Undefined)) { ret 2; } if (c != 255) { ret 3; } ret 4; }", 4, ""),
@@ -303,7 +310,7 @@ ALLOC_PROGRAMS = [
     ("freeing gives the room back", "i64 main() { for (i64 i = 0; i < 20000; i++) { u8[] *b = alloc<u8>(1000) else { ret 9; }; free(b); } ret 3; }", 3, ("--heap", "65536")),
     ("a generation never wraps round", "i64 main() { u8[] *first = alloc<u8>(16) else { ret 1; }; u8[] *keep = first; free(first); for (i64 i = 0; i < 70000; i++) { u8[] *b = alloc<u8>(16) else { ret 9; }; free(b); if (not (keep is Undefined)) { ret 7; } } ret 3; }", 3, ()),
     ("every size at once", """struct Slot { u8[] *p; u8 tag; }
-global { Slot[16] slots; u64 seed = 12345; }
+global { Slot[16] slots; modulo u64 seed = 12345; }
 u64 rnd() { seed = seed * 6364136223846793005 + 1442695040888963407; ret seed / 4294967296; }
 i64 main() {
     for (i64 k = 0; k < 4000; k++) {
@@ -463,14 +470,24 @@ def executables(mfc, tmp):
     done = build("i64 main() { ret nothing; }\n", out)
     if done.returncode != 1 or os.path.exists(out) or os.path.exists(out + ".nfahr"):
         bad.append("a compile error leaves a file behind")
-    # A trap says so, and the sandbox is still there.
-    out = os.path.join(work, "over")
-    if build("i64 f(i64 n) { ret f(n) + 1; }\ni64 main() { i64 r = f(1) else { ret 1; }; ret r; }\n", out).returncode != 0:
-        bad.append("the overflowing program did not build")
-    else:
-        done = run([out])
-        if done.returncode != 126 or b"memory" not in done.stderr:
-            bad.append(f"a trap in a program: exit {done.returncode}: {done.stderr[:200]!r}")
+    # A trap says so, and the sandbox is still there. A checked program has no way left to trap, so the bytecode is written by hand, and put
+    # behind the same runner.
+    trap_asm = os.path.join(work, "trap.nfahr")
+    with open(trap_asm, "w") as f:
+        f.write(".mem 64\n.code\nli r1, 100000\nload8 r2, r1, 0\nhalt r2\n")
+    trap_nfb = os.path.join(work, "trap.nfb")
+    run([os.path.join(NF, "nfas"), trap_asm, "-o", trap_nfb], check=True)
+    runner = open(os.path.join(work, "a.out"), "rb").read()
+    life_len = int.from_bytes(runner[-16:-8], "little")
+    runner = runner[:-16 - life_len]
+    code_bytes = open(trap_nfb, "rb").read()
+    out = os.path.join(work, "trap")
+    with open(out, "wb") as f:
+        f.write(runner + code_bytes + len(code_bytes).to_bytes(8, "little") + b"MFAHRBIN")
+    os.chmod(out, 0o755)
+    done = run([out])
+    if done.returncode != 126 or b"memory" not in done.stderr:
+        bad.append(f"a trap in a program: exit {done.returncode}: {done.stderr[:200]!r}")
     # A program that runs for longer than nfrun's default limit is simply allowed to.
     out = os.path.join(work, "long")
     if build("i64 main() { i64 s = 0; for (i64 i = 0; i < 300000000; i++) { s = i; } ret 8; }\n", out).returncode != 0 or run([out]).returncode != 8:
@@ -517,13 +534,13 @@ def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, **kw)
 
 
-def compile_and_run(mfc, src, tmp, allow=("--allow", "1"), stack=None, extra=()):
+def compile_and_run(mfc, src, tmp, allow=("--allow", "1"), extra=()):
     fahr = os.path.join(tmp, "t.fahr")
     asm = os.path.join(tmp, "t.nfahr")
     nfb = os.path.join(tmp, "t.nfb")
     with open(fahr, "w", encoding="utf8") as f:
         f.write(src)
-    args = [mfc, fahr, "-S", "-o", asm] + (["--stack", str(stack)] if stack else []) + list(extra)
+    args = [mfc, fahr, "-S", "-o", asm] + list(extra)
     done = run(args, text=True, errors="replace")
     if done.returncode != 0:
         return None, f"mfc exited {done.returncode}: {done.stderr.strip()[-300:]}", b""
@@ -560,21 +577,30 @@ def main():
             for src_fn in (arithmetic_program, compare_program, cast_program, float_program):
                 src, cases = src_fn()
                 counts[src_fn.__name__] = cases
-                code, err, out = compile_and_run(mfc, src, tmp, stack=1 << 20)
+                code, err, out = compile_and_run(mfc, src, tmp)
                 if code != PASSED:
                     bad.append(f"{src_fn.__name__}: exit {code}, wanted {PASSED}, so a case differs from the model: {err[:300]}")
             for n in (3, 6, 12, 40):
                 code, err, out = compile_and_run(mfc, deep(n), tmp)
                 if code != deep_value(n) % 256 and deep_value(n) < 2 ** 62:
                     bad.append(f"depth {n}: exit {code}, wanted {deep_value(n) % 256}: {err[:200]}")
-            # Stack overflow stops the program at the machine, and the globals above the stack are out of its way.
-            for name, src in [("a recursion that never ends", "i64 f(i64 n) { ret f(n) + 1; }\ni64 main() { i64 r = f(1) else { ret 1; }; ret r; }"),
-                              ("a frame larger than the stack", "void f() { u8[100000] a = 0; a[0] = 1; }\ni64 main() { f(); ret 0; }"),
-                              # The local's own address wraps back into memory, so only the check at the function's start can stop this.
-                              ("a frame larger than the stack, touched only at its top", "i64 f() { u8[100000] a; i64 x = 3; ret x; }\ni64 main() { i64 r = f() else { ret 1; }; ret r; }")]:
-                code, err, out = compile_and_run(mfc, src, tmp, stack=4096)
-                if code is None or "memory" not in err.lower():
-                    bad.append(f"{name}: exit {code}, and no memory fault: {err[:200]}")
+            # The stack is sized to the deepest chain of calls, so large frames, one inside another, still fit, and the globals above stay intact.
+            chain = ("global { i64 g = 5; }\n"
+                     "i64 c() { u8[30000] z = 0; z[29999] = 3; ret z[29999] as i64; }\n"
+                     "i64 b() { u8[50000] y = 0; y[0] = 2; i64 r = c() else { ret 0; }; ret r + y[0] as i64; }\n"
+                     "i64 a() { u8[70000] x = 0; x[69999] = 1; i64 r = b() else { ret 0; }; ret r + x[69999] as i64; }\n"
+                     "i64 main() { i64 r = a() else { ret 1; }; i64 h = g; if (h is Undefined) { ret 2; } ret r * 10 + h; }")
+            code, err, out = compile_and_run(mfc, chain, tmp)
+            if code != 65:
+                bad.append(f"large frames inside each other: exit {code}, wanted 65: {err[:200]}")
+            fahr = os.path.join(tmp, "stack.fahr")
+            with open(fahr, "w") as f:
+                f.write(chain)
+            done = run([mfc, fahr, "-S", "-o", os.path.join(tmp, "stack.nfahr")], text=True)
+            asm_text = open(os.path.join(tmp, "stack.nfahr")).read()
+            sizes = re.search(r"li r14, (\d+)", asm_text)
+            if sizes is None or not 150000 <= int(sizes.group(1)) <= 151000:
+                bad.append(f"the stack for frames of 70, 50 and 30 thousand bytes is {sizes.group(1) if sizes else None}, not their sum and a little")
             for name, src, want, args in ALLOC_PROGRAMS:
                 code, err, out = compile_and_run(mfc, src, tmp, extra=args)
                 if code != want:

@@ -134,7 +134,7 @@ declaration, Point[3] p, from an assignment, a[3] = p.
 static int at_type(const Parser *ps);
 ```
 
-Tests whether a type starts at the current token.
+Tests whether a type starts at the current token, including one marked modulo.
 
 
 **Parameters**
@@ -382,7 +382,7 @@ Parses a whole expression. or, or its other spelling |, binds loosest.
 static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer);
 ```
 
-Parses a type: a base type, then any number of array dimensions, then any number of * or ptr, which mean the same.
+Parses a type: modulo if its arithmetic wraps, a base type, then any number of array dimensions, then any number of * or ptr, which mean the same.
 
 
 **Parameters**
@@ -404,7 +404,7 @@ Parses a type: a base type, then any number of array dimensions, then any number
 
 **Example**
 
-- u8[H][W], read u8[] text, u8[] *buffer, Point ptr p.
+- u8[H][W], read u8[] text, u8[] *buffer, Point ptr p, modulo u64 seed.
 
 ## `parse_after_value`
 

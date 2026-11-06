@@ -14,7 +14,7 @@ typedef enum {
     N_FIELD,    /* text: name. a: type */
     N_FUNC,     /* text: name. a: return type. b: first param. c: body */
     N_PARAM,    /* text: name. a: type. flag: PASS_ value */
-    N_TYPE,     /* text: base type, or ptr for a pointer, whose target is b.
+    N_TYPE,     /* text: base type, or ptr for a pointer, whose target is b. flag: 1 for modulo.
                    a: first dimension, an expression or N_UNSIZED */
     N_UNSIZED,  /* the [] of an array borrow */
     N_BLOCK,    /* a: first statement */
@@ -61,6 +61,7 @@ typedef struct Type {
     struct Type *elem;      /* TY_ARRAY, TY_PTR: what it holds */
     int64_t len;            /* TY_ARRAY: the length, or -1 for an unsized borrow */
     const struct Node *def; /* TY_STRUCT: the N_STRUCT */
+    int modulo;             /* an unsigned type whose arithmetic wraps, instead of having to be proved not to */
 } Type;
 
 typedef struct Node {
@@ -78,11 +79,12 @@ typedef struct Node {
     struct Node *d;
     struct Node *next;  /* the next item in a list */
     Type *type;         /* set by the type checker: an expression's type, or a declaration's */
+    int proved;         /* set by the type checker: the expression's value was proved, so a signed one is not Undefined and fits */
 } Node;
 
 Node *parse_program(const TokenList *tokens);
 void dump_node(const Node *n);
 void check_program(Node *program);
-void generate_program(const char *file, Node *program, FILE *to, int64_t stack, int64_t heap);
+void generate_program(const char *file, Node *program, FILE *to, int64_t heap);
 
 #endif

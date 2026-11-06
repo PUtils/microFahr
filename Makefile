@@ -21,6 +21,9 @@ RAYLIB_LIBS ?= -framework Cocoa -framework IOKit -framework OpenGL -framework Co
 
 .PHONY: all test clean install
 
+# First, so that a bare make builds and never installs.
+all: $(BUILD)/mfc
+
 # PREFIX=/opt/homebrew needs no sudo on a Mac with Homebrew.
 PREFIX ?= /usr/local
 
@@ -28,8 +31,6 @@ install: $(BUILD)/mfc
 	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/man/man1
 	cp $(BUILD)/mfc $(DESTDIR)$(PREFIX)/bin/mfc
 	cp man/mfc.1 $(DESTDIR)$(PREFIX)/share/man/man1/mfc.1
-
-all: $(BUILD)/mfc
 
 $(BUILD)/mfrun: host/mfrun.c host/mfrun.h $(NF_VM)
 	mkdir -p $(BUILD)

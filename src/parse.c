@@ -171,7 +171,7 @@ static int is_struct(const Parser *ps, const char *name)
  *
  *   static int at_type(const Parser *ps);
  *
- * Tests whether a type starts at the current token.
+ * Tests whether a type starts at the current token, including one marked modulo.
  *
  * Parameters
  *   ps - the parser
@@ -181,7 +181,7 @@ static int is_struct(const Parser *ps, const char *name)
  */
 static int at_type(const Parser *ps)
 {
-    return at(ps, T_TYPE) || (at(ps, T_NAME) && is_struct(ps, ps->t->text));
+    return at(ps, T_TYPE) || at(ps, T_MODULO) || (at(ps, T_NAME) && is_struct(ps, ps->t->text));
 }
 
 /* parse_arguments
@@ -590,7 +590,7 @@ static Node *parse_expr(Parser *ps)
  *
  *   static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer);
  *
- * Parses a type: a base type, then any number of array dimensions, then any number of * or ptr, which mean the same.
+ * Parses a type: modulo if its arithmetic wraps, a base type, then any number of array dimensions, then any number of * or ptr, which mean the same.
  *
  * Parameters
  *   ps            - the parser
@@ -604,7 +604,7 @@ static Node *parse_expr(Parser *ps)
  *   A compile error if no type starts here, or for [] where it is not allowed.
  *
  * Example
- *   u8[H][W], read u8[] text, u8[] *buffer, Point ptr p.
+ *   u8[H][W], read u8[] text, u8[] *buffer, Point ptr p, modulo u64 seed.
  */
 static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer)
 {
@@ -614,7 +614,10 @@ static Node *parse_type(Parser *ps, int allow_unsized, int allow_pointer)
     if (at(ps, T_PTR)) {
         fail(ps, "a pointer's type is written after what it points to, as i64 ptr p or i64 *p, so not");
     }
-    if (!at_type(ps)) {
+    if (accept(ps, T_MODULO)) {
+        n->flag = 1;
+    }
+    if (!at_type(ps) || at(ps, T_MODULO)) {
         fail(ps, "expected a type here, not");
     }
     n->text = ps->t->text;
@@ -1178,7 +1181,7 @@ void dump_node(const Node *n)
     case N_FIELD: printf("(field "); dump_node(n->a); printf(" %s)", n->text); break;
     case N_FUNC: printf("(func "); dump_node(n->a); printf(" %s (", n->text); dump_list(n->b); printf(") "); dump_node(n->c); printf(")"); break;
     case N_PARAM: printf("(%s ", n->flag == PASS_READ ? "read" : n->flag == PASS_EDIT ? "edit" : "value"); dump_node(n->a); printf(" %s)", n->text); break;
-    case N_TYPE: printf("(type %s", n->text); if (n->b != NULL) { printf(" "); dump_node(n->b); } dump_list(n->a); printf(")"); break;
+    case N_TYPE: printf("(type %s%s", n->flag ? "modulo " : "", n->text); if (n->b != NULL) { printf(" "); dump_node(n->b); } dump_list(n->a); printf(")"); break;
     case N_UNSIZED: printf("[]"); break;
     case N_BLOCK: printf("(block"); dump_list(n->a); printf(")"); break;
     case N_IF: printf("(if "); dump_node(n->a); printf(" "); dump_node(n->b); printf(" "); dump_node(n->c); printf(")"); break;

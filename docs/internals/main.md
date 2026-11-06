@@ -59,7 +59,7 @@ Runs the compiler. Every file is named together, sharing one namespace and one s
 
 - argc - the argument count
 - argv - source files, and: -o FILE to name the output, a.out by default, -S to stop at assembly, --nfb to stop at bytecode, --dump to print the
-- syntax tree, --check to only check, --stack BYTES, --heap BYTES
+- syntax tree, --check to only check, --heap BYTES
 
 
 **Return value**

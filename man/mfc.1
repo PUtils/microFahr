@@ -8,8 +8,6 @@ mfc \- the MicroFahr compiler
 .RB [ \-o
 .IR output ]
 .RB [ \-S " | " \-\-nfb ]
-.RB [ \-\-stack
-.IR bytes ]
 .RB [ \-\-heap
 .IR bytes ]
 .br
@@ -28,7 +26,9 @@ The executable holds the program as nanoFahr bytecode, together with nanoFahr's 
 Every source file is named on one command line and compiled together, in the order given.
 They share one namespace and one set of labels. There are no object files and no linker.
 .PP
-A program that cannot be proved safe does not compile: an array index has to be proved in range, a divisor proved not zero, a signed value proved not Undefined before a comparison, and a pointer proved alive before use.
+A program that cannot be proved safe does not compile: an array index has to be proved in range, a divisor proved not zero, a signed value proved not Undefined before a comparison, unsigned arithmetic proved not to wrap unless it is modulo, and a pointer proved alive before use.
+.PP
+The stack is sized from the program itself: the compiler works out the deepest its calls can go, so it can never run out. That is why recursion is refused.
 .SH OPTIONS
 .TP
 .BI \-o " output"
@@ -48,9 +48,6 @@ Stops at nanoFahr assembly.
 .TP
 .B \-\-nfb
 Stops at nanoFahr bytecode, for a host other than the ones built in.
-.TP
-.BI \-\-stack " bytes"
-Sets the stack's size, from 1 byte to 1 GiB. The default is 256 KiB. A program that runs out stops with a memory fault.
 .TP
 .BI \-\-heap " bytes"
 Sets the size of the heap for
@@ -110,7 +107,7 @@ returned, modulo 256.
 Its bytecode was refused when it started.
 .TP
 .B 126
-The sandbox stopped it, as on a stack overflow, with a message on standard error.
+The sandbox stopped it, with a message on standard error.
 .TP
 .B 2
 It could not read its own file.

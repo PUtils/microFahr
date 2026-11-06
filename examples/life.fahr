@@ -17,9 +17,10 @@ global {
 void step(read u8[H][W] from, edit u8[H][W] to) {
     for (i64 y = 1; y < H - 1; y++) {
         for (i64 x = 1; x < W - 1; x++) {
-            u8 n = from[y - 1][x - 1] + from[y - 1][x] + from[y - 1][x + 1]
-                 + from[y][x - 1]                      + from[y][x + 1]
-                 + from[y + 1][x - 1] + from[y + 1][x] + from[y + 1][x + 1];
+            // Counted in i64, so the compiler can see it never wraps: eight cells of at most 255 each.
+            i64 n = from[y - 1][x - 1] as i64 + from[y - 1][x] as i64 + from[y - 1][x + 1] as i64
+                  + from[y][x - 1] as i64                         + from[y][x + 1] as i64
+                  + from[y + 1][x - 1] as i64 + from[y + 1][x] as i64 + from[y + 1][x + 1] as i64;
             bool alive = from[y][x] != 0;
             if (n == 3 or (alive and n == 2)) {
                 to[y][x] = 1;

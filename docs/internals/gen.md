@@ -391,10 +391,10 @@ Gives the size of a type in memory.
 ## `load_typed`
 
 ```c
-static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t);
+static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t, int known);
 ```
 
-Loads a scalar. A narrow signed type's reserved value becomes the word for Undefined.
+Loads a scalar. A narrow signed type's reserved value becomes the word for Undefined, unless the checker proved it is not there.
 
 
 **Parameters**
@@ -404,6 +404,7 @@ Loads a scalar. A narrow signed type's reserved value becomes the word for Undef
 - base - the register holding the address
 - off  - added to the address
 - t    - the type
+- known - 1 if the checker proved the value is not Undefined, so the translation can be left out
 
 
 **Return value**
@@ -413,10 +414,10 @@ Loads a scalar. A narrow signed type's reserved value becomes the word for Undef
 ## `store_typed`
 
 ```c
-static void store_typed(Gen *g, int reg, int base, int64_t off, const Type *t);
+static void store_typed(Gen *g, int reg, int base, int64_t off, const Type *t, int known);
 ```
 
-Stores a scalar. The word for Undefined becomes a narrow signed type's reserved value.
+Stores a scalar. The word for Undefined becomes a narrow signed type's reserved value, unless the checker proved the value is not Undefined.
 
 
 **Parameters**
@@ -426,6 +427,7 @@ Stores a scalar. The word for Undefined becomes a narrow signed type's reserved 
 - base - the register holding the address. It cannot be r12 or r13
 - off  - added to the address
 - t    - the type
+- known - 1 if the checker proved the value is not Undefined
 
 
 **Return value**
@@ -699,7 +701,7 @@ Works out a second value while temp(d) holds the first. When the temporaries hav
 ## `gen_arith`
 
 ```c
-static void gen_arith(Gen *g, const Node *n, const Type *t, char op, int a, int b);
+static void gen_arith(Gen *g, const Node *n, const Type *t, char op, int a, int b, int fits);
 ```
 
 Writes arithmetic. Signed gives Undefined when the result does not fit or an input was it, unsigned wraps, and floats follow IEEE.
@@ -713,6 +715,7 @@ Writes arithmetic. Signed gives Undefined when the result does not fit or an inp
 - op - one of + - * / %
 - a  - the register of the first value, which receives the result. It cannot be r12 or r13
 - b  - the register of the second. It cannot be r12 or r13
+- fits - 1 if the checker proved the result fits, so a narrow signed type needs no range test
 
 
 **Return value**
@@ -879,6 +882,31 @@ with values in r1 and r2. With one it is a byte call: a read borrow in r1 and r2
 
 - A compile error for a host function whose parameters do not fit those registers.
 
+## `note_call`
+
+```c
+static void note_call(Gen *g, int from, int to);
+```
+
+Records that one function calls another, for working out how deep the stack can go.
+
+
+**Parameters**
+
+- g    - the generator
+- from - the caller's index
+- to   - the callee's index
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- Exits with status 1 if memory runs out.
+
 ## `gen_call`
 
 ```c
@@ -1040,6 +1068,25 @@ includes being dead, as what follows treats it as proved.
 **Return value**
 
 - None.
+
+## `value_known`
+
+```c
+static int value_known(const Node *stmt);
+```
+
+Tests whether the value a declaration or an assignment stores is known not to be Undefined: proved by the checker, or handled by else or skip,
+which leave before an Undefined value is stored.
+
+
+**Parameters**
+
+- stmt - the N_VAR or N_ASSIGN
+
+
+**Return value**
+
+- 1 if it is known, otherwise 0.
 
 ## `is_clear`
 
@@ -1239,8 +1286,7 @@ Moves a function's arguments from where the call left them into its frame, then 
 static void gen_function_pass(Gen *g, Node *f, int first_label);
 ```
 
-Generates one function once. Moving the stack pointer and then loading from where it landed is the overflow check: if the frame did not fit, the
-subtraction has wrapped, the load is out of bounds, and the machine stops with MemFault before anything has been written.
+Generates one function once. The stack is sized to the deepest the calls can go, so the frame always fits, and needs no check here.
 
 
 **Parameters**
@@ -1253,6 +1299,51 @@ subtraction has wrapped, the load is out of bounds, and the machine stops with M
 **Return value**
 
 - None.
+
+## `stack_need`
+
+```c
+static int64_t stack_need(Gen *g, int fn, int64_t *memo);
+```
+
+Works out the most stack a function can use: its own frame, and the most any function it calls can use. The checker refused recursion, so this
+ends.
+
+
+**Parameters**
+
+- g    - the generator
+- fn   - the function's index
+- memo - per function, what was already worked out, or -1
+
+
+**Return value**
+
+- The bytes.
+
+## `place_globals`
+
+```c
+static int64_t place_globals(Gen *g, int64_t at);
+```
+
+Gives every global its address, each aligned, from a starting point.
+
+
+**Parameters**
+
+- g  - the generator
+- at - where the first may go
+
+
+**Return value**
+
+- Where the globals end.
+
+
+**Errors**
+
+- A compile error if they do not fit in memory.
 
 ## `gen_function`
 
@@ -1407,7 +1498,7 @@ writes up to three zero bytes past the table, which is why memory has four bytes
 ## `generate_program`
 
 ```c
-void generate_program(const char *file, Node *program, FILE *to, int64_t stack, int64_t heap);
+void generate_program(const char *file, Node *program, FILE *to, int64_t heap);
 ```
 
 Writes a checked program as nanoFahr assembly.
@@ -1418,7 +1509,6 @@ Writes a checked program as nanoFahr assembly.
 - file    - the first source file's name, for a comment in the output
 - program - the N_PROGRAM, which check_program has accepted
 - to      - the output
-- stack   - the stack's size in bytes
 - heap    - the heap's size in bytes, which only a program using alloc takes up
 
 

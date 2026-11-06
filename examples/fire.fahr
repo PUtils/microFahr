@@ -20,13 +20,13 @@ host void window_show(read u8[] rgba) = 4;
 host i64 poll_event(edit Event e) = 5;
 
 global {
-    u64 seed = 88172645463325252;
+    modulo u64 seed = 88172645463325252;
     u8[ROWS][WIDTH + 2] heat;
     u8[256 * 4] palette;
     u8[HEIGHT * WIDTH * 4] frame;
 }
 
-// A linear congruential generator, so that the same seed gives the same fire on every machine. u64 arithmetic wraps,
+// A linear congruential generator, so that the same seed gives the same fire on every machine. seed is modulo u64, so it wraps,
 // which is what this wants. The top byte is the best one.
 u64 next_random() {
     seed = seed * 6364136223846793005 + 1442695040888963407;

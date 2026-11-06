@@ -10,7 +10,7 @@ a * b
 
 ## Description
 
-Multiplication of two values of the same type. A literal takes the other side's type. On a signed type a result that does not fit gives [Undefined](undefined.md), and it is [proved](proof.md) only if the ranges show it fits. On an unsigned type it wraps. 
+Multiplication of two values of the same type. A literal takes the other side's type. On a signed type a result that does not fit gives [Undefined](undefined.md), and it is [proved](proof.md) only if the ranges show it fits. On an unsigned type it has to be proved not to wrap, or be [modulo](modulo.md). 
 
 ## Example
 

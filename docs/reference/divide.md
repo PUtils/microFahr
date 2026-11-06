@@ -10,7 +10,7 @@ a / b
 
 ## Description
 
-Division, truncating toward zero. **The divisor has to be proved non-zero,** and otherwise it is a compile error. A config file is planned to allow it, giving `Undefined`. On `f64` none of this applies.
+Division, truncating toward zero. **The divisor has to be proved non-zero,** and otherwise it is a compile error. There is no way to allow it in MicroFahr. On `f64` none of this applies.
 
 ## Example
 

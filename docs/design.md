@@ -26,7 +26,7 @@ No C functions, which also wait for Fahr. Linking stays simple. It does need inp
 ## Proposed: handling Undefined
 
 A signed integer or a pointer can hold `Undefined`, and **the compiler tracks what is proved through the code**, with no marker in the types. There is no
-runtime tag either, since `Undefined` is a reserved value. Unsigned types wrap, and have no `Undefined`.
+runtime tag either, since `Undefined` is a reserved value. Unsigned types have no `Undefined`: their arithmetic has to be proved not to wrap, unless it is `modulo`.
 
 **Signed arithmetic spreads it,** using `cadd`, `csub` and `cmul`, with no check and no branch:
 
@@ -45,7 +45,7 @@ if (total is Undefined) { ret -1; }   // proved from here on
 
 i64 t = total else { ret -1; };       // the same, without nesting
 
-i64 t = total skip;                      // or give Undefined to the caller, which a config can forbid
+i64 t = total skip;                      // or give Undefined to the caller
 ```
 
 That is what "Fahr forces you to handle it" means here, and the cost is one test, where the value is used, rather than one per operation.
@@ -178,9 +178,9 @@ pointer and `r15` the return address.
 
 `r13` is scratch alongside `r12`. Past five words, arguments go on the stack.
 
-**Stack.** At the bottom of memory, growing down, so overflow traps `MemFault`. A function moves the stack pointer and then loads a byte from where it
-landed, one extra instruction: if the frame did not fit the subtraction has wrapped, and the load is out of bounds before anything is written. Without
-that load, a local high in a very large frame could wrap back into memory and be written. 256 KiB by default, `--stack BYTES` to change it.
+**Stack.** At the bottom of memory, growing down, and **sized from the program, so it can never run out.** The compiler measures every function's frame,
+follows every call, and adds up the deepest chain from `main`, which is possible because recursion is refused. Life needs 112 bytes. So a function
+needs no check when it moves the stack pointer, and there is no `--stack`. Fahr can bring bounded recursion back, with the same kind of proof as its loops.
 
 **Values.** In a register a value is a whole word, and `Undefined` is `-2^63` for every signed type, so `cadd` and friends spread it. A narrow signed
 type then checks the result's range, which also catches `Undefined`. In memory each width reserves its own lowest value, so a load and a store of a narrow
@@ -280,22 +280,27 @@ Fahr. A library is its source files.
 
 ## Division
 
-**A divisor not proved non-zero is a compile error,** as an array index is. A config file can allow it, and then a signed division by zero gives
-`Undefined`, with a test before the instruction, as `divs` would trap. An unsigned type has no `Undefined` to give, so what the config does there
-is still open: it could stay an error.
+**A divisor not proved non-zero is a compile error,** as an array index is. There is no way to loosen this in MicroFahr: a config file that could,
+giving `Undefined`, waits for Fahr.
 
-## Config
+## Overflow and narrow types
 
-A small file beside the source, compiled with it, which only ever loosens or tightens rules, and never changes what code means otherwise. The first
-settings are allowing unproved division, and forbidding `skip`. Its format is not designed.
+**Unsigned arithmetic has to be proved not to wrap,** as an index has to be proved in range, or it is a compile error. A value meant to wrap says so in
+its type, `modulo u64 seed`, which is Fahr's `modulo` overflow mode arriving early. An expression follows its destination, so `modulo u8 c = a + b;`
+wraps even when `a` and `b` are plain `u8`. That reaches through arithmetic only: an index, a call's argument or anything else inside still has to be
+proved. See [modulo](reference/modulo.md).
+
+**Narrow signed types leave out their checks where the checker proved them unnecessary:** the range test after an operation, and the translation of
+`Undefined` on a load and a store. Measured on the same loop of adds in each type:
+
+| | `i64` | `i32`, `i16`, `i8` | `u64` | `u8` |
+|---|---|---|---|---|
+| Values loaded from an array, so not proved | 1.00 | 2.4 | 0.98 | 0.97 |
+| Values proved, in a counted loop | 1.00 | 1.25 | 1.00 | 1.11 |
+
+A value loaded from an array is never proved, as the checker cannot know an element is not `Undefined`, so data in arrays keeps the full cost. The
+types exist mostly for compatibility and unusual platforms, and need not match `i64`.
 
 ## Open questions
 
-1. **How `i8`, `i16` and `i32` are checked.** MicroFahr has all of `i8` to `i64`, and proves them out for Fahr, which goes from `i8` to
-   `i256`. `cadd` covers 64 bits. Likely design: registers hold narrow values sign-extended, with `Undefined` as the 64-bit word. A checked
-   operation is `cadd`, then a range test, which costs more than `i64`. In memory, each width reserves its own lowest value. Not measured.
-2. **Unsigned arithmetic wrapping silently.** Life's `n` and the fire's temperatures want it. But `u64` subtraction wrapping
-   is a classic bug, and it has no `Undefined`. Leaning towards a checked option, which is not designed yet: an unsigned type has no value to reserve.
-3. **Measuring narrow signed types.** Next, against `i64`, on real loops.
-
-`f64` needs nothing further for now: NaN already does `Undefined`'s job.
+None at the moment. `f64` needs nothing further for now: NaN already does `Undefined`'s job.

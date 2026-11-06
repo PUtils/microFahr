@@ -45,28 +45,31 @@ typedef struct {
     const Node *function;
     Type *return_type;
     int loop_depth;
+    int wrapping;       /* the arithmetic being checked goes to a modulo destination */
 } Checker;
 
 static Type *type_of(Checker *c, const Node *n);
 static void check_expr(Checker *c, Node *n, Value *out);
+static void check_expr_node(Checker *c, Node *n, Value *out);
+static void check_wrapping(Checker *c, Node *n, Value *out, const Type *dest);
 static void check_block(Checker *c, Node *block);
 static void check_statement(Checker *c, Node *n);
 
-static Type T_I8 = {TY_I8, NULL, 0, NULL};
-static Type T_I16 = {TY_I16, NULL, 0, NULL};
-static Type T_I32 = {TY_I32, NULL, 0, NULL};
-static Type T_I64 = {TY_I64, NULL, 0, NULL};
-static Type T_U8 = {TY_U8, NULL, 0, NULL};
-static Type T_U16 = {TY_U16, NULL, 0, NULL};
-static Type T_U32 = {TY_U32, NULL, 0, NULL};
-static Type T_U64 = {TY_U64, NULL, 0, NULL};
-static Type T_F64 = {TY_F64, NULL, 0, NULL};
-static Type T_BOOL = {TY_BOOL, NULL, 0, NULL};
-static Type T_VOID = {TY_VOID, NULL, 0, NULL};
-static Type T_LITERAL = {TY_LITERAL, NULL, 0, NULL};
-static Type T_FLOAT_LITERAL = {TY_FLOAT_LITERAL, NULL, 0, NULL};
-static Type TYPE_UNDEFINED = {TY_UNDEFINED, NULL, 0, NULL};
-static Type TYPE_STRING = {TY_STRING, NULL, 0, NULL};
+static Type T_I8 = {TY_I8, NULL, 0, NULL, 0};
+static Type T_I16 = {TY_I16, NULL, 0, NULL, 0};
+static Type T_I32 = {TY_I32, NULL, 0, NULL, 0};
+static Type T_I64 = {TY_I64, NULL, 0, NULL, 0};
+static Type T_U8 = {TY_U8, NULL, 0, NULL, 0};
+static Type T_U16 = {TY_U16, NULL, 0, NULL, 0};
+static Type T_U32 = {TY_U32, NULL, 0, NULL, 0};
+static Type T_U64 = {TY_U64, NULL, 0, NULL, 0};
+static Type T_F64 = {TY_F64, NULL, 0, NULL, 0};
+static Type T_BOOL = {TY_BOOL, NULL, 0, NULL, 0};
+static Type T_VOID = {TY_VOID, NULL, 0, NULL, 0};
+static Type T_LITERAL = {TY_LITERAL, NULL, 0, NULL, 0};
+static Type T_FLOAT_LITERAL = {TY_FLOAT_LITERAL, NULL, 0, NULL, 0};
+static Type TYPE_UNDEFINED = {TY_UNDEFINED, NULL, 0, NULL, 0};
+static Type TYPE_STRING = {TY_STRING, NULL, 0, NULL, 0};
 
 /* err
  *
@@ -233,7 +236,7 @@ static const char *type_name(const Type *t)
         snprintf(s, 256, "%s *", type_name(t->elem));
         return s;
     }
-    snprintf(s, 256, "%s", base);
+    snprintf(s, 256, "%s%s", t->modulo ? "modulo " : "", base);
     return s;
 }
 
@@ -419,6 +422,13 @@ static Type *type_of(Checker *c, const Node *n)
     }
     if (count > 0 && base->kind == TY_VOID) {
         err(c, n, "there are no arrays of void", NULL);
+    }
+    if (n->flag) {
+        if (!is_unsigned(base)) {
+            err(c, n, "only an unsigned type can be modulo, not", s);
+        }
+        base = new_type(base->kind, NULL, 0, NULL);
+        base->modulo = 1;
     }
     while (count > 0) {
         count = count - 1;
@@ -1225,7 +1235,11 @@ static void check_call(Checker *c, Node *n, Value *out)
             err(c, arg, "too many arguments to", n->text);
         }
         want = param->type;
-        check_expr(c, arg, &v);
+        if (param->flag == PASS_VALUE) {
+            check_wrapping(c, arg, &v, want);
+        } else {
+            check_expr(c, arg, &v);
+        }
         if (param->flag == PASS_VALUE) {
             adopt(c, arg, &v, want);
             if (is_host) {
@@ -1449,6 +1463,10 @@ static void check_arith(Checker *c, Node *n, Value *a, Value *b, Value *out)
         adopt(c, n->b, b, a->type);
     }
     t = a->type;
+    /* Wrapping is a property of the type: if either side wraps, the result does. */
+    if (b->type->modulo && !t->modulo) {
+        t = b->type;
+    }
     n->type = t;
     if (t->kind == TY_F64) {
         if (op == '%') {
@@ -1487,6 +1505,8 @@ static void check_arith(Checker *c, Node *n, Value *a, Value *b, Value *out)
             out->has_range = 1;
             out->lo = lo;
             out->hi = hi;
+        } else if (is_unsigned(t) && !t->modulo && !c->wrapping) {
+            err(c, n, "this could wrap past the ends of|prove it fits first, like if (x < 100), or declare it modulo if it is meant to wrap", type_name(t));
         } else {
             value_of_type(out, t, 0);
         }
@@ -1622,9 +1642,76 @@ static void check_cast(Checker *c, Node *n, Value *out)
     }
 }
 
+/* is_arith
+ *
+ *   static int is_arith(const Node *n);
+ *
+ * Tests for + - * / or %.
+ *
+ * Parameters
+ *   n - the node
+ *
+ * Return value
+ *   1 if it is arithmetic, otherwise 0.
+ */
+static int is_arith(const Node *n)
+{
+    return n->kind == N_BINARY && n->text[1] == 0 && strchr("+-*/%", n->text[0]) != NULL;
+}
+
 /* check_expr
  *
  *   static void check_expr(Checker *c, Node *n, Value *out);
+ *
+ * Checks an expression, and records on it whether its value was proved, for the code generator. Wrapping, when the destination is modulo, reaches
+ * through arithmetic only: an index, a call's argument or anything else inside starts again, and has to be proved.
+ *
+ * Parameters
+ *   c   - the checker
+ *   n   - the expression
+ *   out - receives what is known
+ *
+ * Return value
+ *   None. n->type and n->proved are set.
+ */
+static void check_expr(Checker *c, Node *n, Value *out)
+{
+    int saved = c->wrapping;
+    if (!is_arith(n)) {
+        c->wrapping = 0;
+    }
+    check_expr_node(c, n, out);
+    c->wrapping = saved;
+    n->proved = out->proved;
+}
+
+/* check_wrapping
+ *
+ *   static void check_wrapping(Checker *c, Node *n, Value *out, const Type *dest);
+ *
+ * Checks a value on its way to a destination. If the destination is modulo, the arithmetic giving the value wraps, as the expression follows its
+ * destination's mode.
+ *
+ * Parameters
+ *   c    - the checker
+ *   n    - the expression
+ *   out  - receives what is known
+ *   dest - where it goes
+ *
+ * Return value
+ *   None.
+ */
+static void check_wrapping(Checker *c, Node *n, Value *out, const Type *dest)
+{
+    int saved = c->wrapping;
+    c->wrapping = dest->modulo;
+    check_expr(c, n, out);
+    c->wrapping = saved;
+}
+
+/* check_expr_node
+ *
+ *   static void check_expr_node(Checker *c, Node *n, Value *out);
  *
  * Checks an expression, and works out what is known about its value.
  *
@@ -1639,7 +1726,7 @@ static void check_cast(Checker *c, Node *n, Value *out)
  * Errors
  *   A compile error for an unknown name, a variable read before it has a value, or anything the functions it calls refuse.
  */
-static void check_expr(Checker *c, Node *n, Value *out)
+static void check_expr_node(Checker *c, Node *n, Value *out)
 {
     Value v;
     memset(out, 0, sizeof(Value));
@@ -1866,7 +1953,7 @@ static void check_block(Checker *c, Node *block)
  */
 static void check_handled_value(Checker *c, Node *stmt, Value *v, Type *want)
 {
-    check_expr(c, stmt->b, v);
+    check_wrapping(c, stmt->b, v, want);
     if ((want->kind == TY_ARRAY || want->kind == TY_STRUCT) && stmt->b->kind == N_INT && stmt->b->value == 0) {
         value_of_type(v, want, 1);
         stmt->b->type = want;
@@ -2015,25 +2102,32 @@ static void check_step(Checker *c, Node *n)
     if (owner != NULL && owner->read_only) {
         err(c, n->a, "this is read-only here", root);
     }
-    if (n->a->kind != N_NAME || owner == NULL) {
-        return;
-    }
     memset(&one, 0, sizeof(Value));
     one.has_range = 1;
     one.lo = 1;
     one.hi = 1;
-    if (v.proved && v.has_range && type_limits(v.type, &lo, &hi) && range_op(n->text[0], &v, &one, &lo, &hi)) {
-        int64_t tlo;
-        int64_t thi;
+    if (v.proved && v.has_range && range_op(n->text[0], &v, &one, &lo, &hi)) {
+        int64_t tlo = 0;
+        int64_t thi = I64_MAX;
+        /* u64 has no limit the checker can hold, so it counts as fitting up to 2^63 - 1, which is inside it. */
         type_limits(v.type, &tlo, &thi);
         if (lo >= tlo && hi <= thi) {
-            owner->lo = lo;
-            owner->hi = hi;
-            owner->below = NULL;
+            /* Proved to stay in range, which the code generator uses to leave the checks out. */
+            n->proved = 1;
+            if (n->a->kind == N_NAME && owner != NULL) {
+                owner->lo = lo;
+                owner->hi = hi;
+                owner->below = NULL;
+            }
             return;
         }
     }
-    forget_var(owner);
+    if (is_unsigned(v.type) && !v.type->modulo) {
+        err(c, n->a, "this could wrap past the ends of|prove it fits first, like if (x < 100), or declare it modulo if it is meant to wrap", type_name(v.type));
+    }
+    if (n->a->kind == N_NAME && owner != NULL) {
+        forget_var(owner);
+    }
 }
 
 /* check_if
@@ -2364,7 +2458,7 @@ static void check_statement(Checker *c, Node *n)
         if (c->return_type->kind == TY_VOID) {
             err(c, n->a, "this function returns nothing", NULL);
         }
-        check_expr(c, n->a, &v);
+        check_wrapping(c, n->a, &v, c->return_type);
         adopt(c, n->a, &v, c->return_type);
         if (n->a->type == &T_LITERAL || n->a->type == &TYPE_UNDEFINED) {
             n->a->type = c->return_type;
@@ -2521,6 +2615,88 @@ static void declare_items(Checker *c)
     }
 }
 
+/* visit_calls
+ *
+ *   static void visit_calls(Checker *c, const Node *n, int *state);
+ *
+ * Follows every call in some code, for find_recursion.
+ *
+ * Parameters
+ *   c     - the checker
+ *   n     - the code, and everything after it in its list if n is in one
+ *   state - per function, by index: 0 not seen, 1 being followed, 2 done
+ *
+ * Return value
+ *   None.
+ *
+ * Errors
+ *   A compile error for a call to a function that is still being followed, as that is a cycle.
+ */
+static void visit_calls(Checker *c, const Node *n, int *state)
+{
+    for (; n != NULL; n = n->next) {
+        if (n->kind == N_CALL) {
+            Node *def = find_item(c, N_FUNC, n->text);
+            if (def != NULL) {
+                if (state[def->value] == 1) {
+                    err(c, n, "this call can lead back to itself, and MicroFahr proves its stack fits, so recursion is refused:|rewrite it as a loop", n->text);
+                }
+                if (state[def->value] == 0) {
+                    state[def->value] = 1;
+                    visit_calls(c, def->c, state);
+                    state[def->value] = 2;
+                }
+            }
+        }
+        visit_calls(c, n->a, state);
+        visit_calls(c, n->b, state);
+        visit_calls(c, n->c, state);
+        visit_calls(c, n->d, state);
+    }
+}
+
+/* find_recursion
+ *
+ *   static void find_recursion(Checker *c);
+ *
+ * Refuses any cycle of calls, direct or through other functions. Without recursion, the deepest the calls can go is known, and with it the stack a
+ * program needs, so it can never run out. Every file is compiled together and there are no function pointers, so every call is seen.
+ *
+ * Parameters
+ *   c - the checker
+ *
+ * Return value
+ *   None.
+ *
+ * Errors
+ *   A compile error at a call that closes a cycle.
+ */
+static void find_recursion(Checker *c)
+{
+    Node *f;
+    int count = 0;
+    int *state;
+    for (f = c->program->a; f != NULL; f = f->next) {
+        if (f->kind == N_FUNC) {
+            f->value = (uint64_t)count;
+            count = count + 1;
+        }
+    }
+    state = calloc((size_t)count + 1, sizeof(int));
+    if (state == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
+    for (f = c->program->a; f != NULL; f = f->next) {
+        if (f->kind == N_FUNC && state[f->value] == 0) {
+            state[f->value] = 1;
+            visit_calls(c, f->c, state);
+            state[f->value] = 2;
+        }
+    }
+    free(state);
+}
+
 /* check_program
  *
  *   void check_program(Node *program);
@@ -2561,4 +2737,5 @@ void check_program(Node *program)
             check_function(&c, n);
         }
     }
+    find_recursion(&c);
 }

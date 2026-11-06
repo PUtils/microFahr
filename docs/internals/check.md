@@ -875,10 +875,71 @@ result is proved only if the range shows it fits.
 
 - A compile error for anything but numbers, or a value that could be Undefined going to an unsigned type, which could not hold it.
 
+## `is_arith`
+
+```c
+static int is_arith(const Node *n);
+```
+
+Tests for + - * / or %.
+
+
+**Parameters**
+
+- n - the node
+
+
+**Return value**
+
+- 1 if it is arithmetic, otherwise 0.
+
 ## `check_expr`
 
 ```c
 static void check_expr(Checker *c, Node *n, Value *out);
+```
+
+Checks an expression, and records on it whether its value was proved, for the code generator. Wrapping, when the destination is modulo, reaches
+through arithmetic only: an index, a call's argument or anything else inside starts again, and has to be proved.
+
+
+**Parameters**
+
+- c   - the checker
+- n   - the expression
+- out - receives what is known
+
+
+**Return value**
+
+- None. n->type and n->proved are set.
+
+## `check_wrapping`
+
+```c
+static void check_wrapping(Checker *c, Node *n, Value *out, const Type *dest);
+```
+
+Checks a value on its way to a destination. If the destination is modulo, the arithmetic giving the value wraps, as the expression follows its
+destination's mode.
+
+
+**Parameters**
+
+- c    - the checker
+- n    - the expression
+- out  - receives what is known
+- dest - where it goes
+
+
+**Return value**
+
+- None.
+
+## `check_expr_node`
+
+```c
+static void check_expr_node(Checker *c, Node *n, Value *out);
 ```
 
 Checks an expression, and works out what is known about its value.
@@ -1183,6 +1244,55 @@ Works out the type of every top-level declaration, so that functions can call ea
 
 - A compile error for two declarations with the same name, a struct holding itself by value, a host capability used twice, or a
 - global whose initial value is not a constant.
+
+## `visit_calls`
+
+```c
+static void visit_calls(Checker *c, const Node *n, int *state);
+```
+
+Follows every call in some code, for find_recursion.
+
+
+**Parameters**
+
+- c     - the checker
+- n     - the code, and everything after it in its list if n is in one
+- state - per function, by index: 0 not seen, 1 being followed, 2 done
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- A compile error for a call to a function that is still being followed, as that is a cycle.
+
+## `find_recursion`
+
+```c
+static void find_recursion(Checker *c);
+```
+
+Refuses any cycle of calls, direct or through other functions. Without recursion, the deepest the calls can go is known, and with it the stack a
+program needs, so it can never run out. Every file is compiled together and there are no function pointers, so every call is seen.
+
+
+**Parameters**
+
+- c - the checker
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- A compile error at a call that closes a cycle.
 
 ## `check_program`
 

@@ -23,7 +23,7 @@ From tightest to loosest:
 ## Example
 
 ```fahr
-bool f(u8 a) {
+bool f(modulo u8 a) {
     ret not a + 1 * 2 == 3 and a < 9;
 }
 i64 main() {

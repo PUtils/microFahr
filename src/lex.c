@@ -35,7 +35,7 @@ static const Keyword KEYWORDS[] = {
     {"while", T_WHILE}, {"for", T_FOR}, {"in", T_IN}, {"ret", T_RETURN},
     {"break", T_BREAK}, {"continue", T_CONTINUE}, {"skip", T_SKIP}, {"as", T_AS}, {"is", T_IS},
     {"and", T_AND}, {"or", T_OR}, {"not", T_NOT}, {"true", T_TRUE}, {"false", T_FALSE},
-    {"Undefined", T_UNDEFINED}, {"alloc", T_ALLOC}, {"ptr", T_PTR}, {"adr", T_ADR}, {"i8", T_TYPE}, {"i16", T_TYPE}, {"i32", T_TYPE}, {"i64", T_TYPE},
+    {"Undefined", T_UNDEFINED}, {"alloc", T_ALLOC}, {"ptr", T_PTR}, {"adr", T_ADR}, {"modulo", T_MODULO}, {"i8", T_TYPE}, {"i16", T_TYPE}, {"i32", T_TYPE}, {"i64", T_TYPE},
     {"u8", T_TYPE}, {"u16", T_TYPE}, {"u32", T_TYPE}, {"u64", T_TYPE}, {"f64", T_TYPE},
     {"bool", T_TYPE}, {"void", T_TYPE},
 };
@@ -53,6 +53,8 @@ typedef struct {
 
 static const Hint HINTS[] = {
     {"this index is not proved", "proof", NULL},
+    {"this could wrap past the ends of", "modulo", NULL},
+    {"only an unsigned type can be modulo", "modulo", NULL},
     {"this could be Undefined", "undefined", NULL},
     {"this can never be Undefined", "undefined", NULL},
     {"this type cannot hold Undefined", "undefined", NULL},
@@ -121,6 +123,7 @@ static const Hint HINTS[] = {
     {"a range test needs an integer", "in", NULL},
     {"too many arguments to", "call", NULL},
     {"too few arguments to", "call", NULL},
+    {"this call can lead back to itself", "call", NULL},
     {"this function does not exist", "call", NULL},
     {"there is no % on floats", "remainder", NULL},
     {"only a signed number can be negated", "subtract", NULL},

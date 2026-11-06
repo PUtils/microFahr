@@ -20,6 +20,7 @@ The compiler's own functions are documented in [docs/internals](../internals/REA
 - [Arrays](arrays.md)
 - [`struct`](struct.md)
 - [Pointers: `*`, `&`, `ptr`, `adr`](ptr.md)
+- [`modulo`](modulo.md)
 
 ## Keywords and statements
 

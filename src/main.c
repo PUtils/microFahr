@@ -191,7 +191,7 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
  * Parameters
  *   argc - the argument count
  *   argv - source files, and: -o FILE to name the output, a.out by default, -S to stop at assembly, --nfb to stop at bytecode, --dump to print the
- *          syntax tree, --check to only check, --stack BYTES, --heap BYTES
+ *          syntax tree, --check to only check, --heap BYTES
  *
  * Return value
  *   0 on success, 1 for a compile error, 2 for wrong arguments.
@@ -209,7 +209,6 @@ int main(int argc, char **argv)
     const char *mode = NULL;
     TokenList tokens;
     Node *tree;
-    int64_t stack = 262144;
     int64_t heap = 1048576;
     int i;
     int usage = 0;
@@ -229,17 +228,13 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             i = i + 1;
             out_path = argv[i];
-        } else if ((strcmp(argv[i], "--stack") == 0 || strcmp(argv[i], "--heap") == 0) && i + 1 < argc) {
+        } else if (strcmp(argv[i], "--heap") == 0 && i + 1 < argc) {
             int64_t value = strtoll(argv[i + 1], NULL, 10);
             if (value <= 0 || value > 1073741824LL) {
                 fprintf(stderr, "%s: from 1 byte to 1 GiB\n", argv[i]);
                 return 2;
             }
-            if (strcmp(argv[i], "--stack") == 0) {
-                stack = value;
-            } else {
-                heap = value;
-            }
+            heap = value;
             i = i + 1;
         } else if (argv[i][0] != '-' && path_count < MAX_FILES) {
             paths[path_count] = argv[i];
@@ -249,7 +244,7 @@ int main(int argc, char **argv)
         }
     }
     if (usage || path_count == 0 || (mode != NULL && (out_path != NULL || to_asm || to_nfb)) || (to_asm && to_nfb)) {
-        fprintf(stderr, "usage: mfc files.fahr [-o FILE] [-S | --nfb] [--stack BYTES] [--heap BYTES]\n       mfc --check files.fahr\n       mfc --dump files.fahr\n");
+        fprintf(stderr, "usage: mfc files.fahr [-o FILE] [-S | --nfb] [--heap BYTES]\n       mfc --check files.fahr\n       mfc --dump files.fahr\n");
         return 2;
     }
     if (out_path == NULL) {
@@ -282,7 +277,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: cannot write\n", asm_path);
         return 1;
     }
-    generate_program(paths[0], tree, out, stack, heap);
+    generate_program(paths[0], tree, out, heap);
     fclose(out);
     if (to_asm) {
         return 0;

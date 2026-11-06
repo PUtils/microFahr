@@ -74,6 +74,13 @@ typedef struct {
     char *strings;
     int64_t strings_len;
     int64_t io;
+    int64_t *frames;    /* each function's frame, by index, measured before anything is written */
+    int *calls_from;    /* who calls whom, one entry per call, as found while measuring */
+    int *calls_to;
+    int call_count;
+    int call_cap;
+    int current_fn;
+    int collecting;
 } Gen;
 
 static void gen_expr(Gen *g, Node *n, int d, Type *want);
@@ -83,7 +90,7 @@ static void gen_block(Gen *g, const Node *block);
 static void gen_dead(Gen *g, int reg);
 static int64_t size_of(Gen *g, const Node *at, const Type *t);
 
-static Type WORD_I64 = {TY_I64, NULL, 0, NULL};
+static Type WORD_I64 = {TY_I64, NULL, 0, NULL, 0};
 
 /* fail
  *
@@ -546,9 +553,9 @@ static int64_t size_of(Gen *g, const Node *at, const Type *t)
 
 /* load_typed
  *
- *   static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t);
+ *   static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t, int known);
  *
- * Loads a scalar. A narrow signed type's reserved value becomes the word for Undefined.
+ * Loads a scalar. A narrow signed type's reserved value becomes the word for Undefined, unless the checker proved it is not there.
  *
  * Parameters
  *   g    - the generator
@@ -556,11 +563,12 @@ static int64_t size_of(Gen *g, const Node *at, const Type *t)
  *   base - the register holding the address
  *   off  - added to the address
  *   t    - the type
+ *   known - 1 if the checker proved the value is not Undefined, so the translation can be left out
  *
  * Return value
  *   None. r12 and r13 are clobbered for a narrow signed type.
  */
-static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t)
+static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t, int known)
 {
     int64_t lowest = 0;
     const char *extend = NULL;
@@ -573,9 +581,9 @@ static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t)
     case TY_I32: mem(g, "load32", reg, base, off); extend = "sext32"; lowest = -2147483647LL - 1; break;
     default: mem(g, "load64", reg, base, off); return;
     }
-    {
+    op2(g, extend, reg, reg);
+    if (!known) {
         int done = new_label(g);
-        op2(g, extend, reg, reg);
         li(g, 12, lowest);
         op3(g, "sub", 13, reg, 12);
         branch(g, 13, done);
@@ -586,9 +594,9 @@ static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t)
 
 /* store_typed
  *
- *   static void store_typed(Gen *g, int reg, int base, int64_t off, const Type *t);
+ *   static void store_typed(Gen *g, int reg, int base, int64_t off, const Type *t, int known);
  *
- * Stores a scalar. The word for Undefined becomes a narrow signed type's reserved value.
+ * Stores a scalar. The word for Undefined becomes a narrow signed type's reserved value, unless the checker proved the value is not Undefined.
  *
  * Parameters
  *   g    - the generator
@@ -596,11 +604,12 @@ static void load_typed(Gen *g, int reg, int base, int64_t off, const Type *t)
  *   base - the register holding the address. It cannot be r12 or r13
  *   off  - added to the address
  *   t    - the type
+ *   known - 1 if the checker proved the value is not Undefined
  *
  * Return value
  *   None. r12 and r13 are clobbered for a narrow signed type.
  */
-static void store_typed(Gen *g, int reg, int base, int64_t off, const Type *t)
+static void store_typed(Gen *g, int reg, int base, int64_t off, const Type *t, int known)
 {
     int64_t lowest = 0;
     const char *op = NULL;
@@ -612,6 +621,10 @@ static void store_typed(Gen *g, int reg, int base, int64_t off, const Type *t)
     case TY_I16: op = "store16"; lowest = -32768; break;
     case TY_I32: op = "store32"; lowest = -2147483647LL - 1; break;
     default: mem(g, "store64", reg, base, off); return;
+    }
+    if (known) {
+        mem(g, op, reg, base, off);
+        return;
     }
     {
         int done = new_label(g);
@@ -985,7 +998,7 @@ static int second(Gen *g, Node *n, int d, Type *want)
 
 /* gen_arith
  *
- *   static void gen_arith(Gen *g, const Node *n, const Type *t, char op, int a, int b);
+ *   static void gen_arith(Gen *g, const Node *n, const Type *t, char op, int a, int b, int fits);
  *
  * Writes arithmetic. Signed gives Undefined when the result does not fit or an input was it, unsigned wraps, and floats follow IEEE.
  *
@@ -996,11 +1009,12 @@ static int second(Gen *g, Node *n, int d, Type *want)
  *   op - one of + - * / %
  *   a  - the register of the first value, which receives the result. It cannot be r12 or r13
  *   b  - the register of the second. It cannot be r12 or r13
+ *   fits - 1 if the checker proved the result fits, so a narrow signed type needs no range test
  *
  * Return value
  *   None.
  */
-static void gen_arith(Gen *g, const Node *n, const Type *t, char op, int a, int b)
+static void gen_arith(Gen *g, const Node *n, const Type *t, char op, int a, int b, int fits)
 {
     if (t->kind == TY_F64) {
         op3(g, op == '+' ? "fadd" : op == '-' ? "fsub" : op == '*' ? "fmul" : "fdiv", a, a, b);
@@ -1021,7 +1035,9 @@ static void gen_arith(Gen *g, const Node *n, const Type *t, char op, int a, int 
             return;
         }
         op3(g, op == '+' ? "cadd" : op == '-' ? "csub" : "cmul", a, a, b);
-        fit_signed(g, a, t);
+        if (!fits) {
+            fit_signed(g, a, t);
+        }
         return;
     }
     if (t->kind == TY_U8 || t->kind == TY_U16 || t->kind == TY_U32 || t->kind == TY_U64) {
@@ -1365,6 +1381,39 @@ static void gen_host_call(Gen *g, const Node *n, const Node *def, const int64_t 
     out_text(g, line);
 }
 
+/* note_call
+ *
+ *   static void note_call(Gen *g, int from, int to);
+ *
+ * Records that one function calls another, for working out how deep the stack can go.
+ *
+ * Parameters
+ *   g    - the generator
+ *   from - the caller's index
+ *   to   - the callee's index
+ *
+ * Return value
+ *   None.
+ *
+ * Errors
+ *   Exits with status 1 if memory runs out.
+ */
+static void note_call(Gen *g, int from, int to)
+{
+    if (g->call_count == g->call_cap) {
+        g->call_cap = g->call_cap == 0 ? 64 : g->call_cap * 2;
+        g->calls_from = realloc(g->calls_from, (size_t)g->call_cap * sizeof(int));
+        g->calls_to = realloc(g->calls_to, (size_t)g->call_cap * sizeof(int));
+        if (g->calls_from == NULL || g->calls_to == NULL) {
+            fprintf(stderr, "out of memory\n");
+            exit(1);
+        }
+    }
+    g->calls_from[g->call_count] = from;
+    g->calls_to[g->call_count] = to;
+    g->call_count = g->call_count + 1;
+}
+
 /* gen_call
  *
  *   static void gen_call(Gen *g, Node *n, int d);
@@ -1467,6 +1516,9 @@ static void gen_call(Gen *g, Node *n, int d)
         gen_host_call(g, n, def, hidden >= 0 ? slots + 1 : slots);
     } else {
         char line[40];
+        if (g->collecting) {
+            note_call(g, g->current_fn, (int)def->value);
+        }
         if (words > ARG_REGS && words - ARG_REGS > g->max_out && !g->emitting) {
             g->max_out = words - ARG_REGS;
         }
@@ -1580,7 +1632,9 @@ static void gen_cast(Gen *g, Node *n, int d)
             undefined_word(g, r);
             place(g, fits);
         }
-        fit_signed(g, r, to);
+        if (!n->proved) {
+            fit_signed(g, r, to);
+        }
         return;
     }
     wrap_unsigned(g, r, to);
@@ -1695,7 +1749,7 @@ static void gen_binary(Gen *g, Node *n, int d)
     }
     gen_expr(g, n->a, d, n->type);
     b = second(g, n->b, d, n->type);
-    gen_arith(g, n, n->type, op[0], r, b);
+    gen_arith(g, n, n->type, op[0], r, b, n->proved);
 }
 
 /* gen_expr
@@ -1741,12 +1795,12 @@ static void gen_expr(Gen *g, Node *n, int d, Type *want)
     case N_NAME: {
         const Local *l = find_local(g, n->text);
         if (l != NULL && l->kind == V_VALUE && !is_big(t)) {
-            load_typed(g, r, 14, frame_off(g, l), t);
+            load_typed(g, r, 14, frame_off(g, l), t, n->proved);
             return;
         }
         gen_addr(g, n, d);
         if (!is_big(t)) {
-            load_typed(g, r, r, 0, t);
+            load_typed(g, r, r, 0, t, n->proved);
         }
         return;
     }
@@ -1757,14 +1811,14 @@ static void gen_expr(Gen *g, Node *n, int d, Type *want)
         }
         gen_addr(g, n, d);
         if (!is_big(t)) {
-            load_typed(g, r, r, 0, t);
+            load_typed(g, r, r, 0, t, n->proved);
         }
         return;
     case N_INDEX:
     case N_DEREF:
         gen_addr(g, n, d);
         if (!is_big(t)) {
-            load_typed(g, r, r, 0, t);
+            load_typed(g, r, r, 0, t, n->proved);
         }
         return;
     case N_UNARY:
@@ -1876,6 +1930,24 @@ static void gen_value_handled(Gen *g, Node *stmt, Type *want)
     }
 }
 
+/* value_known
+ *
+ *   static int value_known(const Node *stmt);
+ *
+ * Tests whether the value a declaration or an assignment stores is known not to be Undefined: proved by the checker, or handled by else or skip,
+ * which leave before an Undefined value is stored.
+ *
+ * Parameters
+ *   stmt - the N_VAR or N_ASSIGN
+ *
+ * Return value
+ *   1 if it is known, otherwise 0.
+ */
+static int value_known(const Node *stmt)
+{
+    return stmt->b->proved || stmt->c != NULL || stmt->flag;
+}
+
 /* is_clear
  *
  *   static int is_clear(const Node *stmt, const Type *t);
@@ -1930,7 +2002,7 @@ static void gen_var(Gen *g, Node *n)
         call_copy(g, temp(1), temp(0), size_of(g, n, t));
         return;
     }
-    store_typed(g, temp(0), 14, frame_off(g, l), t);
+    store_typed(g, temp(0), 14, frame_off(g, l), t, value_known(n));
 }
 
 /* gen_assign
@@ -1958,7 +2030,7 @@ static void gen_assign(Gen *g, Node *n)
     }
     if (l != NULL && l->kind == V_VALUE && !is_big(t)) {
         gen_value_handled(g, n, t);
-        store_typed(g, temp(0), 14, frame_off(g, l), t);
+        store_typed(g, temp(0), 14, frame_off(g, l), t, value_known(n));
         return;
     }
     gen_addr(g, n->a, 0);
@@ -1971,7 +2043,7 @@ static void gen_assign(Gen *g, Node *n)
         call_copy(g, temp(1), temp(0), size_of(g, n, t));
         return;
     }
-    store_typed(g, temp(0), temp(1), 0, t);
+    store_typed(g, temp(0), temp(1), 0, t, value_known(n));
 }
 
 /* gen_step
@@ -1991,10 +2063,10 @@ static void gen_step(Gen *g, Node *n)
 {
     const Type *t = n->a->type;
     gen_addr(g, n->a, 0);
-    load_typed(g, temp(1), temp(0), 0, t);
+    load_typed(g, temp(1), temp(0), 0, t, n->proved);
     li(g, temp(2), 1);
-    gen_arith(g, n, t, n->text[0], temp(1), temp(2));
-    store_typed(g, temp(1), temp(0), 0, t);
+    gen_arith(g, n, t, n->text[0], temp(1), temp(2), n->proved);
+    store_typed(g, temp(1), temp(0), 0, t, n->proved);
 }
 
 /* gen_if
@@ -2226,7 +2298,7 @@ static void gen_params(Gen *g, Node *f)
                 mem(g, "load64", 6, 14, g->frame + (int64_t)(word + i - ARG_REGS) * WORD);
             }
             if (is_value) {
-                store_typed(g, from, 14, frame_off(g, l), p->type);
+                store_typed(g, from, 14, frame_off(g, l), p->type, 0);
             } else if (p->flag == PASS_VALUE) {
                 /* The caller's address waits past the value's own room until everything is safe in the frame. */
                 mem(g, "store64", from, 14, frame_off(g, l) + size_of(g, p, p->type));
@@ -2251,8 +2323,7 @@ static void gen_params(Gen *g, Node *f)
  *
  *   static void gen_function_pass(Gen *g, Node *f, int first_label);
  *
- * Generates one function once. Moving the stack pointer and then loading from where it landed is the overflow check: if the frame did not fit, the
- * subtraction has wrapped, the load is out of bounds, and the machine stops with MemFault before anything has been written.
+ * Generates one function once. The stack is sized to the deepest the calls can go, so the frame always fits, and needs no check here.
  *
  * Parameters
  *   g           - the generator
@@ -2265,6 +2336,7 @@ static void gen_params(Gen *g, Node *f)
 static void gen_function_pass(Gen *g, Node *f, int first_label)
 {
     char line[160];
+    g->current_fn = (int)f->value;
     g->labels = first_label;
     g->local_count = 0;
     g->local_top = 0;
@@ -2278,7 +2350,6 @@ static void gen_function_pass(Gen *g, Node *f, int first_label)
     out_text(g, line);
     load_const(g, 12, (uint64_t)g->frame);
     op3(g, "sub", 14, 14, 12);
-    mem(g, "load8", 12, 14, 0);
     mem(g, "store64", 15, 14, g->frame - WORD);
     gen_params(g, f);
     gen_block(g, f->c);
@@ -2287,6 +2358,73 @@ static void gen_function_pass(Gen *g, Node *f, int first_label)
     load_const(g, 12, (uint64_t)g->frame);
     op3(g, "add", 14, 14, 12);
     out_text(g, "    jr r15\n");
+}
+
+/* stack_need
+ *
+ *   static int64_t stack_need(Gen *g, int fn, int64_t *memo);
+ *
+ * Works out the most stack a function can use: its own frame, and the most any function it calls can use. The checker refused recursion, so this
+ * ends.
+ *
+ * Parameters
+ *   g    - the generator
+ *   fn   - the function's index
+ *   memo - per function, what was already worked out, or -1
+ *
+ * Return value
+ *   The bytes.
+ */
+static int64_t stack_need(Gen *g, int fn, int64_t *memo)
+{
+    int64_t deepest = 0;
+    int i;
+    if (memo[fn] >= 0) {
+        return memo[fn];
+    }
+    for (i = 0; i < g->call_count; i = i + 1) {
+        if (g->calls_from[i] == fn) {
+            int64_t need = stack_need(g, g->calls_to[i], memo);
+            if (need > deepest) {
+                deepest = need;
+            }
+        }
+    }
+    memo[fn] = g->frames[fn] + deepest;
+    return memo[fn];
+}
+
+/* place_globals
+ *
+ *   static int64_t place_globals(Gen *g, int64_t at);
+ *
+ * Gives every global its address, each aligned, from a starting point.
+ *
+ * Parameters
+ *   g  - the generator
+ *   at - where the first may go
+ *
+ * Return value
+ *   Where the globals end.
+ *
+ * Errors
+ *   A compile error if they do not fit in memory.
+ */
+static int64_t place_globals(Gen *g, int64_t at)
+{
+    Node *n;
+    for (n = g->program->a; n != NULL; n = n->next) {
+        if (n->kind == N_GVAR) {
+            int64_t a = align_of(g, n, n->type);
+            at = (at + a - 1) / a * a;
+            n->value = (uint64_t)at;
+            at = at + size_of(g, n, n->type);
+            if (at > 2147483647LL) {
+                fail(g, n, "the globals do not fit in memory");
+            }
+        }
+    }
+    return at;
 }
 
 /* gen_function
@@ -2652,7 +2790,7 @@ static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack, int
         if (n->kind == N_GVAR && n->b != NULL) {
             load_const(g, 6, n->value);
             gen_expr(g, n->b, 1, n->type);
-            store_typed(g, 7, 6, 0, n->type);
+            store_typed(g, 7, 6, 0, n->type, 1);
         }
     }
     snprintf(line, sizeof line, "    jal r15, F%lld\n", (long long)main_index);
@@ -2665,7 +2803,7 @@ static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack, int
 
 /* generate_program
  *
- *   void generate_program(const char *file, Node *program, FILE *to, int64_t stack, int64_t heap);
+ *   void generate_program(const char *file, Node *program, FILE *to, int64_t heap);
  *
  * Writes a checked program as nanoFahr assembly.
  *
@@ -2673,7 +2811,6 @@ static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack, int
  *   file    - the first source file's name, for a comment in the output
  *   program - the N_PROGRAM, which check_program has accepted
  *   to      - the output
- *   stack   - the stack's size in bytes
  *   heap    - the heap's size in bytes, which only a program using alloc takes up
  *
  * Return value
@@ -2682,13 +2819,15 @@ static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack, int
  * Errors
  *   A compile error for what cannot be generated yet, or memory too large to address.
  */
-void generate_program(const char *file, Node *program, FILE *to, int64_t stack, int64_t heap)
+void generate_program(const char *file, Node *program, FILE *to, int64_t heap)
 {
     static Gen g;
     Node *n;
-    int64_t at = stack;
+    int64_t at;
     int64_t index = 0;
     int64_t main_index = 0;
+    int64_t stack;
+    int64_t *memo;
     int64_t state;
     int64_t mem_size;
     char *body;
@@ -2697,15 +2836,7 @@ void generate_program(const char *file, Node *program, FILE *to, int64_t stack, 
     g.program = program;
     g.io = 65536;
     for (n = program->a; n != NULL; n = n->next) {
-        if (n->kind == N_GVAR) {
-            int64_t a = align_of(&g, n, n->type);
-            at = (at + a - 1) / a * a;
-            n->value = (uint64_t)at;
-            at = at + size_of(&g, n, n->type);
-            if (at > 2147483647LL) {
-                fail(&g, n, "the globals do not fit in memory");
-            }
-        } else if (n->kind == N_FUNC) {
+        if (n->kind == N_FUNC) {
             n->value = (uint64_t)index;
             if (strcmp(n->text, "main") == 0) {
                 main_index = index;
@@ -2713,12 +2844,50 @@ void generate_program(const char *file, Node *program, FILE *to, int64_t stack, 
             index = index + 1;
         }
     }
-    g.strings_base = at;
     g.copy_label = new_label(&g);
     g.clear_label = new_label(&g);
     g.alloc_label = new_label(&g);
     g.free_label = new_label(&g);
     g.dead_label = new_label(&g);
+    /* First measure every frame and note every call, with the globals anywhere, as no frame depends on where they are. */
+    g.frames = calloc((size_t)index + 1, sizeof(int64_t));
+    memo = malloc(((size_t)index + 1) * sizeof(int64_t));
+    if (g.frames == NULL || memo == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
+    g.strings_base = place_globals(&g, 0);
+    g.collecting = 1;
+    for (n = program->a; n != NULL; n = n->next) {
+        if (n->kind == N_FUNC) {
+            g.max_out = 0;
+            g.max_locals = 0;
+            g.max_spill = 0;
+            g.emitting = 0;
+            gen_function_pass(&g, n, g.labels);
+            g.frames[n->value] = (int64_t)g.max_out * WORD + g.max_locals + (int64_t)g.max_spill * WORD + WORD;
+        }
+    }
+    g.collecting = 0;
+    {
+        int64_t i;
+        int64_t count = 0;
+        for (n = program->a; n != NULL; n = n->next) {
+            if (n->kind == N_FUNC) {
+                count = count + 1;
+            }
+        }
+        for (i = 0; i < count; i = i + 1) {
+            memo[i] = -1;
+        }
+    }
+    stack = (stack_need(&g, (int)main_index, memo) + 15) / 16 * 16;
+    if (stack > 1073741824LL) {
+        fail(&g, program, "the stack these calls need is over 1 GiB");
+    }
+    /* The stack sits at the bottom of memory, so the globals start where it ends. */
+    at = place_globals(&g, stack);
+    g.strings_base = at;
     for (n = program->a; n != NULL; n = n->next) {
         if (n->kind == N_FUNC) {
             gen_function(&g, n);
