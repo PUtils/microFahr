@@ -110,7 +110,7 @@ Its bytecode was refused when it started.
 The sandbox stopped it, with a message on standard error.
 .TP
 .B 2
-It could not read its own file.
+It could not read its own file, or it does not fit in memory.
 .SH EXAMPLES
 Build and run a program:
 .PP
@@ -137,7 +137,7 @@ mfc life.fahr \-S \-o life.nfahr
 .fi
 .RE
 .SH NOTES
-The machine the program runs on is formally verified. The compiler is not yet: it is tested, so a bug in it can make a wrong program, though not one that escapes the sandbox.
+The machine the program runs on, nanoFahr's loader and VM, is proved in HOL4; only the runner's C side, which reads the bytecode and answers host calls, is not. The compiler is not yet: it is tested, so a bug in it can make a wrong program, though not one that escapes the sandbox.
 .PP
 The language is documented in
 .B docs/reference

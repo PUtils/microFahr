@@ -67,6 +67,34 @@ static char *read_file(const char *path)
     return buf;
 }
 
+/* asks_only
+ *
+ *   static int asks_only(const uint8_t *code, const nf_image *img, const uint8_t *allow);
+ *
+ * Whether every capability the bytecode requests is one allow names, to pick a runner. The runner's loader, nanoFahr's nfrun.pnk, makes the
+ * same check again and is the one that counts.
+ *
+ * Parameters
+ *   code  - the bytecode, already accepted by nf_parse
+ *   img   - what nf_parse found in it
+ *   allow - 16 bytes, nonzero for each capability offered
+ *
+ * Return value
+ *   1 if they all are, else 0.
+ */
+static int asks_only(const uint8_t *code, const nf_image *img, const uint8_t *allow)
+{
+    uint64_t i;
+    for (i = 0; i < img->cap_count; i = i + 1) {
+        const uint8_t *p = code + 56 + 4 * i;
+        uint32_t cap = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+        if (cap >= 16 || allow[cap] == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* build_program
  *
  *   static int build_program(const char *asm_path, const char *out_path, int bytecode_only);
@@ -86,7 +114,6 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
 {
     static char nfb_path[4200];
     uint8_t allow[16];
-    uint8_t granted[16];
     nf_limits lim;
     nf_image img;
     char *as_args[4];
@@ -152,12 +179,12 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
         fprintf(stderr, "%s: the assembler produced a file the loader refuses, which is a bug in this compiler\n", out_path);
         return 1;
     }
-    if (nf_grant(code, &img, allow, granted, 16) != NF_FILE_OK) {
+    if (!asks_only(code, &img, allow)) {
         allow[3] = 1;
         allow[4] = 1;
         allow[5] = 1;
         window = 1;
-        if (nf_grant(code, &img, allow, granted, 16) != NF_FILE_OK) {
+        if (!asks_only(code, &img, allow)) {
             fclose(out);
             remove(out_path);
             fprintf(stderr, "%s: this program asks for a capability the built-in hosts do not offer. They offer 1, print, 2, reading stdin, 3, window_open, 4, window_show, and 5, poll_event. Use --nfb to build for another host.\n", out_path);

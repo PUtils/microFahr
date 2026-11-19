@@ -256,7 +256,7 @@ every platform, and recorded input replays exactly.
 It runs in a real window, well below 60 frames a second so far: see the measurements when they exist, rather than the budget below. Randomness is a small generator in the program itself, using wrapping `u64` arithmetic, so the same seed gives the same fire on
 every machine.
 
-**Rough budget, not measured.** The fire is about 900,000 instructions a frame, which on `nf_step` is about 12 ms, against 16.7 ms
+**Rough budget, not measured.** The fire is about 900,000 instructions a frame, which on the C VM nanoFahr had then was about 12 ms, against 16.7 ms
 for 60 frames a second, before that copy.
 
 ## Building a program
@@ -272,7 +272,7 @@ mfc life.fahr --nfb -o l.nfb  # stop at bytecode, for another host
 magic number. It starts by reading itself. The program is in the same sandbox as under any host, and the theorems are about the bytecode and the machine, so nothing about them changes.
 
 **The built-in hosts offer capabilities 1, print, 2, reading stdin, 3, `window_open`, 4, `window_show`, and 5, `poll_event`,** and these need no flag: a program that uses 3 to 5 is given the runner with a window, which
-links raylib statically and is about 860 KB, and any other is given the 36 KB runner with no graphics library in it. In that one the machine is still built with CompCert, and only the window's small host code goes through clang. A program
+links raylib statically and is about 900 KB, and any other is given the 110 KB runner with no graphics library in it. In both the machine is nanoFahr's runner, `hol/vm/nfrun.pnk`, loader and VM proved in HOL4, compiled to Arm64 in the logic where nanoFahr has built that and by `cake` otherwise, and only `host/mfrun.c`, its C side, and the window's small host code are unproved C. A program
 using anything else is refused when it is built, not when it runs. Anything more dangerous than these should need the person building it to say so. Unlike `nfrun`, it has no fuel limit, since it is an ordinary program, and not someone else's code being contained.
 
 ## Linking

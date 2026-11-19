@@ -12,7 +12,11 @@ mfc examples/life.fahr -o life
 
 ## Building
 
-It needs [nanoFahr](https://github.com/PUtils/nanoFahr) beside this repository, or `NANOFAHR=path`, CompCert, and a static raylib, in `RAYLIB=path`, by default `/opt/homebrew`. `build/mfc` is then one file you can put anywhere. `make install PREFIX=/opt/homebrew` puts it and its manual page on your path, so `mfc` and `man mfc` work.
+It needs [nanoFahr](https://github.com/PUtils/nanoFahr) beside this repository, or `NANOFAHR=path`, CompCert, clang, and a static raylib, in `RAYLIB=path`, by default `/opt/homebrew`.
+The machine in every program is nanoFahr's runner, `hol/vm/nfrun.pnk`: its loader and its VM, proved in HOL4. When nanoFahr has built
+`hol/vm/compiled/nfrun_compiled.S`, the Arm64 code it compiles in the logic and proves with `nfrun_compiled_correct`, that is the code used.
+Otherwise pass `CAKE=path`, the directory holding CakeML's `cake` (the `v3479` release for Arm64), and it compiles the same Pancake.
+`host/mfrun.c` is the runner's C side, which reads the bytecode out of the executable and answers its host calls; it is not proved. `build/mfc` is then one file you can put anywhere. `make install PREFIX=/opt/homebrew` puts it and its manual page on your path, so `mfc` and `man mfc` work.
 
 ```bash
 make test
@@ -25,6 +29,6 @@ make test
 
 `tests/check_reference.py` fails the build if a page is missing or an example stops doing what it says.
 
-The compiler is C, built with CompCert. **Every function has a cppreference-style block** above it, with its
+The compiler is C, built with CompCert; the runner's C side is built with clang, as the compiled runner is assembled. **Every function has a cppreference-style block** above it, with its
 name, synopsis, description, parameters and return value, and errors and an example where they apply.
 `tests/check_docs.py` fails the build if one is missing, or its synopsis has drifted from the code.

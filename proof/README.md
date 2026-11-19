@@ -36,8 +36,8 @@ $HOLDIR/bin/Holmake sliceProgTheory
 ## The plan
 
 1. **Settle the language** where it is still open, starting with a checked option for unsigned arithmetic. Proofs are expensive to redo.
-2. **nanoFahr itself is rewritten in HOL4,** decided 2026-11-06, with its VM in Pancake. The compiler's theorem then targets the real machine,
-   not a copy. The plan is nanoFahr's `docs/design/hol4-rewrite.md`.
+2. **nanoFahr itself is rewritten in HOL4,** decided 2026-11-06, with its VM in Pancake. Done: the machine is `hol/machineScript.sml`, and
+   the VM and runner are proved against it. The compiler's theorem can now target the real machine, not a copy.
 3. **Define MicroFahr formally:** values, `Undefined`, wrapping, memory, pointer generations, calls, hosts. The reference pages become
    statements about this definition.
 4. **The checker in HOL4,** with soundness: an accepted program never reads an index out of range, a dead pointer, or an unproved value.
@@ -45,4 +45,5 @@ $HOLDIR/bin/Holmake sliceProgTheory
 6. **The lexer and parser in HOL4.**
 7. **Build `mfc` with CakeML.** The C compiler stays until then, and after as a second implementation to compare against.
 
-The runner and the window host stay in C. The machine inside the runner is the one proved in Rocq and built with CompCert, until nanoFahr's HOL4 rewrite replaces it.
+The runner's C side and the window host stay in C. The machine inside the runner is nanoFahr's HOL4 one: `hol/vm/nfrun.pnk`, its loader
+and VM, as the Arm64 code `nfrun_compiled_correct` is about, or compiled by `cake` where nanoFahr has not built that.

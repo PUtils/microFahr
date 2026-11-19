@@ -25,6 +25,27 @@ Reads a whole source file into memory.
 
 - Exits with status 1 if it cannot be read, or holds a zero byte, which could not be told from the end.
 
+## `asks_only`
+
+```c
+static int asks_only(const uint8_t *code, const nf_image *img, const uint8_t *allow);
+```
+
+Whether every capability the bytecode requests is one allow names, to pick a runner. The runner's loader, nanoFahr's nfrun.pnk, makes the
+same check again and is the one that counts.
+
+
+**Parameters**
+
+- code  - the bytecode, already accepted by nf_parse
+- img   - what nf_parse found in it
+- allow - 16 bytes, nonzero for each capability offered
+
+
+**Return value**
+
+- 1 if they all are, else 0.
+
 ## `build_program`
 
 ```c

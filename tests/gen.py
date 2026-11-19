@@ -2,7 +2,7 @@
 """Compiles programs to nanoFahr and runs them. Life has to match the version compiled by hand. Arithmetic and conversions at the edges of every type
 have to match the model below, which is written from the reference and shares nothing with the generator. A missing nanoFahr is a failure, not a skip.
 
-usage: gen.py mfc [mfc_asan]     NANOFAHR names nanoFahr's repository, by default ../nanoFahr
+usage: gen.py mfc [mfc_asan]     nanoFahr's nfas and nfrun, built from its sources by make test, are in build/
 """
 import glob
 import os
@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NF = os.path.join(os.environ.get("NANOFAHR", os.path.join(ROOT, "..", "nanoFahr")), "build")
+NF = os.path.join(ROOT, "build")
 PASSED = 77
 
 SIGNED = {"i8": 8, "i16": 16, "i32": 32, "i64": 64}
@@ -454,7 +454,7 @@ def executables(mfc, tmp):
             bad.append(f"a window program with no window: exit {got.returncode}: {got.stderr[:200]!r}")
         if os.path.getsize(out) < 300000:
             bad.append("a program asking for a window did not get the window runner")
-    if os.path.getsize(os.path.join(work, "a.out")) > 100000:
+    if os.path.getsize(os.path.join(work, "a.out")) > 250000:
         bad.append("a text program carries the window runner")
     fire = os.path.join(work, "fire")
     done = run([mfc, os.path.join(ROOT, "examples", "fire.fahr"), "-o", fire], text=True, errors="replace")
@@ -568,7 +568,7 @@ def main():
         print(__doc__)
         return 2
     if not os.path.exists(os.path.join(NF, "nfas")) or not os.path.exists(os.path.join(NF, "nfrun")):
-        print(f"FAIL gen: no nfas and nfrun in {NF}: build nanoFahr, or set NANOFAHR")
+        print(f"FAIL gen: no nfas and nfrun in {NF}: run make test, which builds them from nanoFahr")
         return 1
     bad = []
     counts = {}
