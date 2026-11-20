@@ -76,7 +76,7 @@ and
 .B example
 items, each on its own lines, so line n of
 .I proofs.fp
-is line n of the source; a spec for each label whose value is a number; and each function inside the slice that proof/sliceScript.sml gives a meaning to, as data. Each function left out is named, with why. An item starts with its word at the start of a line, outside any braces, and ends at the next line that starts with }. Compiling leaves the items out, so they change nothing about the program.
+is line n of the source; a spec for each label whose value is a number; and each function inside the slice that proof/sliceScript.sml gives a meaning to, as data. Each function left out is named, with why. An item starts with its word at the start of a line, outside any braces, and ends at the next line that starts with }. A loop's invariant and decreases clauses, each starting its own line between the loop's condition and its body, are written as what they mean and the theorems that check them, which the prover proves with no proof written. Compiling leaves the items out, so they change nothing about the program.
 .B make proofs
 checks them. See docs/prover.md.
 .SH CAPABILITIES

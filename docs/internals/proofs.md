@@ -82,6 +82,36 @@ Tests whether a line holds a // comment and nothing else.
 
 - 1 if it does, otherwise 0.
 
+## `take_clause`
+
+```c
+static size_t take_clause(const char *file, char *src, size_t at, int line, int *next_line);
+```
+
+Takes a loop's invariant or decreases clause out of the program text, and keeps it. A clause starts with its word at the start of a line, between
+a loop's condition and its body, and runs to the end of its line, or to a { that ends the line, which stays: the loop's body. It goes on over the
+next lines that are indented further than its word, unless one starts with {, invariant or decreases. A // comment in it is dropped, and
+its spaces and line ends become single spaces. The clause's text becomes spaces.
+
+
+**Parameters**
+
+- file      - the file's name
+- src       - its text, changed in place
+- at        - where the clause's word starts
+- line      - the line it is on
+- next_line - receives the line after the clause
+
+
+**Return value**
+
+- Where the program text goes on after the clause.
+
+
+**Errors**
+
+- A compile error past MAX_CLAUSES clauses.
+
 ## `proofs_take`
 
 ```c
@@ -245,18 +275,148 @@ Writes a condition as the slice's cond: a < b, a > b, which is b < a, or a == b.
 
 - 1, or 0 with the reason recorded.
 
+## `has_loop`
+
+```c
+static int has_loop(const Node *n);
+```
+
+Tests whether a statement, or any after it in its list, holds a loop.
+
+
+**Parameters**
+
+- n - the first statement, or NULL
+
+
+**Return value**
+
+- 1 if one does, otherwise 0.
+
+## `assigns`
+
+```c
+static int assigns(const Node *n, const char *name);
+```
+
+Tests whether a statement, or any after it in its list, assigns to a name, or steps it with ++ or --.
+
+
+**Parameters**
+
+- n    - the first statement, or NULL
+- name - the name
+
+
+**Return value**
+
+- 1 if one does, otherwise 0.
+
+## `mentions`
+
+```c
+static int mentions(const char *text, const char *name);
+```
+
+Tests whether a clause's text uses a name, as a whole word.
+
+
+**Parameters**
+
+- text - the clause
+- name - the name
+
+
+**Return value**
+
+- 1 if it does, otherwise 0.
+
+## `in_scope`
+
+```c
+static int in_scope(const Slice *s, int i);
+```
+
+Tests whether the i-th local recorded is the innermost one of its name, so the one a name means here.
+
+
+**Parameters**
+
+- s - the translation
+- i - the local's index
+
+
+**Return value**
+
+- 1 if it is, otherwise 0.
+
+## `bind_locals`
+
+```c
+static void bind_locals(const Slice *s, const char *text, Buf *names, Buf *facts);
+```
+
+Gives a clause's names their values: for each local in scope that the clause uses, int NAME for an exists, and e(SLOT) == Num(NAME).
+
+
+**Parameters**
+
+- s     - the translation, at the loop
+- text  - the clause's text
+- names - receives int a, int b, or nothing
+- facts - receives e(0) == Num(a) and e(2) == Num(b), or nothing
+
+
+**Return value**
+
+- None.
+
+## `loop_checks`
+
+```c
+static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, int number);
+```
+
+Writes what a loop's invariant and decreases clauses mean, and their checks, for the line of its first clause. f_whileN_invariant(start, e) is
+the invariants, of the locals' values in e, and each local in scope that the loop never assigns still as it was in start, where the loop
+started. f_whileN_measure(e) is the decreases expression. Then theorems the prover proves with no proof written: f_whileN_keeps, a turn of the
+body keeps the invariant; with a measure, f_whileN_bounded and f_whileN_turn_ends, a turn ends and takes the measure down, and the measure is
+not below 0; and from those, by the slice's rules, f_whileN_result, where the loop ends the invariant holds and the test is false, and
+f_whileN_terminates, the loop ends. A proof about the function uses the last two.
+
+
+**Parameters**
+
+- s      - the translation, with the locals in scope at the loop
+- loop   - the N_WHILE or N_FOR
+- body   - its block
+- update - a for loop's update, or NULL
+- number - the loop's number in its function
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- A compile error for two decreases clauses, and for clauses on a loop with a loop inside, which are not checked yet.
+
 ## `slice_loop`
 
 ```c
-static int slice_loop(Slice *s, const Node *cond, const Node *body, const Node *update, Buf *out);
+static int slice_loop(Slice *s, const Node *loop, const Node *cond, const Node *body, const Node *update, Buf *out);
 ```
 
-Writes a loop as While(f_whileN_test, f_whileN_body), and its test and body as specs of their own, so that a proof can name them.
+Writes a loop as While(f_whileN_test, f_whileN_body), and its test and body as specs of their own, so that a proof can name them, and what
+its invariant and decreases clauses say, with their checks: see loop_checks.
 
 
 **Parameters**
 
 - s      - the translation
+- loop   - the N_WHILE or N_FOR
 - cond   - the loop's condition
 - body   - its block
 - update - a for loop's update, run after the body, or NULL
@@ -266,6 +426,29 @@ Writes a loop as While(f_whileN_test, f_whileN_body), and its test and body as s
 **Return value**
 
 - 1, or 0 with the reason recorded.
+
+## `proofs_clauses`
+
+```c
+void proofs_clauses(const Node *program);
+```
+
+Checks that every invariant and decreases clause proofs_take found is on a loop: between its condition and its body.
+
+
+**Parameters**
+
+- program - the syntax tree, or any statement in it
+
+
+**Return value**
+
+- None.
+
+
+**Errors**
+
+- A compile error for a clause on no loop.
 
 ## `slice_stmt`
 
@@ -332,7 +515,7 @@ Tests whether a name can be a name in the prover too: letters, digits and _, and
 ## `slice_func`
 
 ```c
-static int slice_func(const Node *f, Buf *out, const char **why, const Node **where);
+static int slice_func(const Node *f, Buf *out, Buf *lines, int count, const char **why, const Node **where);
 ```
 
 Writes a function as data, if it is inside the slice: specs f_body, the function's statements, and f_result, the expression it returns, and a
@@ -343,6 +526,8 @@ spec for the test and the body of each loop. Its parameters are locals 0, 1, ...
 
 - f     - the N_FUNC
 - out   - receives the specs, on one line
+- lines - the output's lines, which receive what each loop's clauses say, on the line of its first clause
+- count - how many lines there are
 - why   - receives why it is not in the slice
 - where - receives the node that is not
 

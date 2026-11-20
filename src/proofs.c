@@ -20,6 +20,21 @@ typedef struct {
     size_t cap;
 } Buf;
 
+#define MAX_CLAUSES 1024
+
+/* An invariant or decreases clause of a loop, taken out of the program text. */
+typedef struct {
+    const char *file;
+    int line;
+    int col;
+    int decreases;      /* 1 for decreases, 0 for invariant */
+    char *text;         /* the expression, in the prover's syntax, on one line */
+    int claimed;        /* set when a loop takes it */
+} Clause;
+
+static Clause clauses[MAX_CLAUSES];
+static int clause_count;
+
 /* buf_add
  *
  *   static void buf_add(Buf *b, const char *s);
@@ -118,6 +133,137 @@ static int comment_line(const char *p)
     return p[0] == '/' && p[1] == '/';
 }
 
+/* take_clause
+ *
+ *   static size_t take_clause(const char *file, char *src, size_t at, int line, int *next_line);
+ *
+ * Takes a loop's invariant or decreases clause out of the program text, and keeps it. A clause starts with its word at the start of a line, between
+ * a loop's condition and its body, and runs to the end of its line, or to a { that ends the line, which stays: the loop's body. It goes on over the
+ * next lines that are indented further than its word, unless one starts with {, invariant or decreases. A // comment in it is dropped, and
+ * its spaces and line ends become single spaces. The clause's text becomes spaces.
+ *
+ * Parameters
+ *   file      - the file's name
+ *   src       - its text, changed in place
+ *   at        - where the clause's word starts
+ *   line      - the line it is on
+ *   next_line - receives the line after the clause
+ *
+ * Return value
+ *   Where the program text goes on after the clause.
+ *
+ * Errors
+ *   A compile error past MAX_CLAUSES clauses.
+ */
+static size_t take_clause(const char *file, char *src, size_t at, int line, int *next_line)
+{
+    Buf text = {NULL, 0, 0};
+    Clause *c;
+    size_t p = at;
+    size_t brace_at = 0;
+    size_t col = at;
+    int decreases = starts_word(src + at, "decreases");
+    while (col > 0 && src[col - 1] != '\n') {
+        col = col - 1;
+    }
+    if (clause_count == MAX_CLAUSES) {
+        mf_error(file, line, (int)(at - col) + 1, "too many invariant and decreases clauses", NULL);
+    }
+    c = &clauses[clause_count];
+    clause_count = clause_count + 1;
+    c->file = file;
+    c->line = line;
+    c->col = (int)(at - col) + 1;
+    c->decreases = decreases;
+    c->claimed = 0;
+    buf_add(&text, "");
+    p = at + 9;   /* invariant and decreases both have 9 letters */
+    for (;;) {
+        size_t start = p;
+        size_t end;
+        size_t last;
+        int brace = 0;
+        while (src[p] != 0 && src[p] != '\n' && !(src[p] == '/' && src[p + 1] == '/')) {
+            p = p + 1;
+        }
+        end = p;
+        while (src[p] != 0 && src[p] != '\n') {
+            p = p + 1;
+        }
+        last = end;
+        while (last > start && (src[last - 1] == ' ' || src[last - 1] == '\t' || src[last - 1] == '\r')) {
+            last = last - 1;
+        }
+        if (last > start && src[last - 1] == '{') {
+            brace = 1;
+            last = last - 1;
+            brace_at = last;
+        }
+        {
+            char *piece = malloc(last - start + 2);
+            if (piece == NULL) {
+                fprintf(stderr, "out of memory\n");
+                exit(1);
+            }
+            memcpy(piece, src + start, last - start);
+            piece[last - start] = ' ';
+            piece[last - start + 1] = 0;
+            buf_add(&text, piece);
+            free(piece);
+        }
+        /* Blank it, all but a { that opens the body. */
+        {
+            size_t k;
+            size_t from = start == at + 9 ? at : start;
+            for (k = from; k < p; k = k + 1) {
+                if (!(brace && k == last)) {
+                    src[k] = ' ';
+                }
+            }
+        }
+        if (brace || src[p] == 0) {
+            break;
+        }
+        /* The next line goes on with the clause, unless it starts with {, invariant or decreases. */
+        {
+            size_t q = p + 1;
+            while (src[q] == ' ' || src[q] == '\t') {
+                q = q + 1;
+            }
+            if (src[q] == '{' || src[q] == '\n' || src[q] == 0 || (int)(q - p - 1) + 1 <= c->col ||
+                starts_word(src + q, "invariant") || starts_word(src + q, "decreases")) {
+                break;
+            }
+            p = p + 1;
+            line = line + 1;
+        }
+    }
+    /* One line, single spaces. */
+    {
+        char *r = text.p;
+        char *w = text.p;
+        int space = 1;
+        for (; *r != 0; r = r + 1) {
+            int is_space = *r == ' ' || *r == '\t' || *r == '\r';
+            if (!is_space) {
+                *w = *r;
+                w = w + 1;
+            } else if (!space) {
+                *w = ' ';
+                w = w + 1;
+            }
+            space = is_space;
+        }
+        while (w > text.p && w[-1] == ' ') {
+            w = w - 1;
+        }
+        *w = 0;
+    }
+    c->text = text.p;
+    *next_line = line;
+    return brace_at != 0 ? brace_at : p;
+}
+
 /* proofs_take
  *
  *   char *proofs_take(const char *file, char *src);
@@ -165,6 +311,16 @@ char *proofs_take(const char *file, char *src)
                 if (starts_word(src + i, ITEM_WORDS[k])) {
                     item = 1;
                 }
+            }
+        }
+        if (at_line_start && depth > 0) {
+            size_t j = i;
+            while (src[j] == ' ' || src[j] == '\t') {
+                j = j + 1;
+            }
+            if (starts_word(src + j, "invariant") || starts_word(src + j, "decreases")) {
+                i = take_clause(file, src, j, line, &line);
+                continue;
             }
         }
         if (item) {
@@ -250,6 +406,7 @@ char *proofs_take(const char *file, char *src)
 /* ---- Functions as the slice's syntax trees ---- */
 
 #define MAX_LOCALS 256
+#define MAX_LOOP_CHECKS 64
 
 typedef struct {
     const char *name;
@@ -263,6 +420,9 @@ typedef struct {
     int slots;
     int loops;
     Buf specs;                  /* the loops' specs, each before any that uses it */
+    int at_line[MAX_LOOP_CHECKS];   /* what goes on a clause's line: the invariant, the measure, and their checks */
+    Buf at_text[MAX_LOOP_CHECKS];
+    int at_count;
     const char *why;            /* why the function is not in the slice */
     const Node *where;
 } Slice;
@@ -462,14 +622,302 @@ static int slice_cond(Slice *s, const Node *e, Buf *out)
 
 static int slice_stmts(Slice *s, const Node *first, const Node *stop, const Node *extra, Buf *out);
 
+/* has_loop
+ *
+ *   static int has_loop(const Node *n);
+ *
+ * Tests whether a statement, or any after it in its list, holds a loop.
+ *
+ * Parameters
+ *   n - the first statement, or NULL
+ *
+ * Return value
+ *   1 if one does, otherwise 0.
+ */
+static int has_loop(const Node *n)
+{
+    for (; n != NULL; n = n->next) {
+        if (n->kind == N_WHILE || n->kind == N_FOR) {
+            return 1;
+        }
+        if (has_loop(n->a) || has_loop(n->b) || has_loop(n->c) || has_loop(n->d)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* assigns
+ *
+ *   static int assigns(const Node *n, const char *name);
+ *
+ * Tests whether a statement, or any after it in its list, assigns to a name, or steps it with ++ or --.
+ *
+ * Parameters
+ *   n    - the first statement, or NULL
+ *   name - the name
+ *
+ * Return value
+ *   1 if one does, otherwise 0.
+ */
+static int assigns(const Node *n, const char *name)
+{
+    for (; n != NULL; n = n->next) {
+        if ((n->kind == N_ASSIGN || n->kind == N_STEP) && n->a != NULL && n->a->kind == N_NAME && strcmp(n->a->text, name) == 0) {
+            return 1;
+        }
+        if (n->kind != N_EXPR && n->kind != N_INT && (assigns(n->a, name) || assigns(n->b, name) || assigns(n->c, name) ||
+                                                       assigns(n->d, name))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* mentions
+ *
+ *   static int mentions(const char *text, const char *name);
+ *
+ * Tests whether a clause's text uses a name, as a whole word.
+ *
+ * Parameters
+ *   text - the clause
+ *   name - the name
+ *
+ * Return value
+ *   1 if it does, otherwise 0.
+ */
+static int mentions(const char *text, const char *name)
+{
+    size_t n = strlen(name);
+    const char *p;
+    for (p = strstr(text, name); p != NULL; p = strstr(p + 1, name)) {
+        char before = p == text ? ' ' : p[-1];
+        char after = p[n];
+        int word_before = (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9') ||
+                          before == '_' || before == '\'';
+        int word_after = (after >= 'a' && after <= 'z') || (after >= 'A' && after <= 'Z') || (after >= '0' && after <= '9') ||
+                         after == '_' || after == '\'';
+        if (!word_before && !word_after) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* in_scope
+ *
+ *   static int in_scope(const Slice *s, int i);
+ *
+ * Tests whether the i-th local recorded is the innermost one of its name, so the one a name means here.
+ *
+ * Parameters
+ *   s - the translation
+ *   i - the local's index
+ *
+ * Return value
+ *   1 if it is, otherwise 0.
+ */
+static int in_scope(const Slice *s, int i)
+{
+    int k;
+    for (k = i + 1; k < s->local_count; k = k + 1) {
+        if (strcmp(s->locals[k].name, s->locals[i].name) == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* bind_locals
+ *
+ *   static void bind_locals(const Slice *s, const char *text, Buf *names, Buf *facts);
+ *
+ * Gives a clause's names their values: for each local in scope that the clause uses, int NAME for an exists, and e(SLOT) == Num(NAME).
+ *
+ * Parameters
+ *   s     - the translation, at the loop
+ *   text  - the clause's text
+ *   names - receives int a, int b, or nothing
+ *   facts - receives e(0) == Num(a) and e(2) == Num(b), or nothing
+ *
+ * Return value
+ *   None.
+ */
+static void bind_locals(const Slice *s, const char *text, Buf *names, Buf *facts)
+{
+    int i;
+    for (i = 0; i < s->local_count; i = i + 1) {
+        if (in_scope(s, i) && mentions(text, s->locals[i].name)) {
+            buf_printf(names, "%sint %s", names->len > 0 ? ", " : "", s->locals[i].name);
+            buf_printf(facts, "%se(%d) == Num(%s)", facts->len > 0 ? " and " : "", s->locals[i].slot, s->locals[i].name);
+        }
+    }
+}
+
+/* loop_checks
+ *
+ *   static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, int number);
+ *
+ * Writes what a loop's invariant and decreases clauses mean, and their checks, for the line of its first clause. f_whileN_invariant(start, e) is
+ * the invariants, of the locals' values in e, and each local in scope that the loop never assigns still as it was in start, where the loop
+ * started. f_whileN_measure(e) is the decreases expression. Then theorems the prover proves with no proof written: f_whileN_keeps, a turn of the
+ * body keeps the invariant; with a measure, f_whileN_bounded and f_whileN_turn_ends, a turn ends and takes the measure down, and the measure is
+ * not below 0; and from those, by the slice's rules, f_whileN_result, where the loop ends the invariant holds and the test is false, and
+ * f_whileN_terminates, the loop ends. A proof about the function uses the last two.
+ *
+ * Parameters
+ *   s      - the translation, with the locals in scope at the loop
+ *   loop   - the N_WHILE or N_FOR
+ *   body   - its block
+ *   update - a for loop's update, or NULL
+ *   number - the loop's number in its function
+ *
+ * Return value
+ *   None.
+ *
+ * Errors
+ *   A compile error for two decreases clauses, and for clauses on a loop with a loop inside, which are not checked yet.
+ */
+static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, int number)
+{
+    Buf inv = {NULL, 0, 0};
+    Buf names = {NULL, 0, 0};
+    Buf facts = {NULL, 0, 0};
+    Buf out = {NULL, 0, 0};
+    const Clause *measure = NULL;
+    const Clause *first = NULL;
+    const char *f = s->func;
+    const char *lemmas;
+    int i;
+    for (i = 0; i < clause_count; i = i + 1) {
+        Clause *c = &clauses[i];
+        if (strcmp(c->file, loop->file) != 0 || c->line <= loop->line || c->line > body->line) {
+            continue;
+        }
+        if (first == NULL) {
+            first = c;
+        }
+        if (has_loop(body->a)) {
+            mf_error(c->file, c->line, c->col, "an invariant on a loop with a loop inside it is not checked yet", NULL);
+        }
+        if (c->decreases) {
+            if (measure != NULL) {
+                mf_error(c->file, c->line, c->col, "a loop has one decreases", NULL);
+            }
+            measure = c;
+        } else {
+            buf_add(&inv, inv.len > 0 ? " and (" : "(");
+            buf_add(&inv, c->text);
+            buf_add(&inv, ")");
+        }
+    }
+    if (first == NULL || s->at_count == MAX_LOOP_CHECKS) {
+        return;
+    }
+    buf_add(&inv, "");
+    buf_add(&names, "");
+    buf_add(&facts, "");
+    buf_add(&out, "");
+    if (inv.len == 0) {
+        buf_add(&inv, "true");
+    }
+    /* The invariant: the locals it uses, its clauses, and what the loop leaves as it was. */
+    buf_printf(&out, "spec bool %s_while%d_invariant(fn(num) -> value start, fn(num) -> value e) { return ", f, number);
+    for (i = 0; i < s->local_count; i = i + 1) {
+        if (in_scope(s, i) && !assigns(body->a, s->locals[i].name) && !assigns(update, s->locals[i].name)) {
+            buf_printf(&out, "start(%d) == e(%d) and ", s->locals[i].slot, s->locals[i].slot);
+        }
+    }
+    bind_locals(s, inv.p, &names, &facts);
+    if (names.len > 0) {
+        buf_add(&out, "(exists ");
+        buf_add(&out, names.p);
+        buf_add(&out, " where ");
+        buf_add(&out, facts.p);
+        buf_add(&out, " and ");
+        buf_add(&out, inv.p);
+        buf_add(&out, ")");
+    } else {
+        buf_add(&out, inv.p);
+    }
+    buf_add(&out, "; } ");
+    if (measure != NULL) {
+        int opened = 0;
+        buf_printf(&out, "spec int %s_while%d_measure(fn(num) -> value e) { return ", f, number);
+        for (i = 0; i < s->local_count; i = i + 1) {
+            if (in_scope(s, i) && mentions(measure->text, s->locals[i].name)) {
+                buf_printf(&out, "match (e(%d)) { Num(%s) => ", s->locals[i].slot, s->locals[i].name);
+                opened = opened + 1;
+            }
+        }
+        buf_add(&out, "(");
+        buf_add(&out, measure->text);
+        buf_add(&out, ")");
+        for (i = 0; i < opened; i = i + 1) {
+            buf_add(&out, ", Undefined => 0 }");
+        }
+        buf_add(&out, "; } ");
+    }
+    /* The checks. Each is proved by the prover's methods alone, so an invariant that does not hold, or is not strong enough to
+       show itself kept, is refused at its line, with what is left to show. */
+    lemmas = "test, eval, runs_seq, runs_assign, runs_if, runs_skip, update, arith, fit, undefined_word";
+    buf_printf(&out, "theorem %s_while%d_keeps(fn(num) -> value start, fn(num) -> value e, fn(num) -> value e') "
+                     "requires %s_while%d_invariant(start, e) and test(e, %s_while%d_test) == Some(true) ", f, number, f, number, f, number);
+    buf_printf(&out, "requires runs(e, %s_while%d_body, e') ensures %s_while%d_invariant(start, e') ", f, number, f, number);
+    buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_test, %s_while%d_body, ", f, number, f, number, f, number);
+    buf_add(&out, lemmas);
+    buf_add(&out, "), algebra; } ");
+    buf_printf(&out, "theorem %s_while%d_result(fn(num) -> value start, fn(num) -> value e') "
+                     "requires %s_while%d_invariant(start, start) ", f, number, f, number);
+    buf_printf(&out, "requires runs(start, While(%s_while%d_test, %s_while%d_body), e') ", f, number, f, number);
+    buf_printf(&out, "ensures %s_while%d_invariant(start, e') and test(e', %s_while%d_test) == Some(false) ", f, number, f, number);
+    buf_printf(&out, "{ while_rule(fn(fn(num) -> value e) => %s_while%d_invariant(start, e), %s_while%d_test, %s_while%d_body, start, e') ",
+               f, number, f, number, f, number);
+    buf_printf(&out, "by use(%s_while%d_keeps); by simplify; } ", f, number);
+    if (measure != NULL) {
+        buf_printf(&out, "theorem %s_while%d_bounded(fn(num) -> value start, fn(num) -> value e) requires %s_while%d_invariant(start, e) ",
+                   f, number, f, number);
+        buf_printf(&out, "ensures 0 <= %s_while%d_measure(e) and (exists bool v where test(e, %s_while%d_test) == Some(v)) ", f, number, f, number);
+        buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_measure, %s_while%d_test, test, eval); } ", f, number, f, number, f,
+                   number);
+        buf_printf(&out, "theorem %s_while%d_turn_ends(fn(num) -> value start, fn(num) -> value e) "
+                         "requires %s_while%d_invariant(start, e) and test(e, %s_while%d_test) == Some(true) ", f, number, f, number, f, number);
+        buf_printf(&out, "ensures exists fn(num) -> value e' where runs(e, %s_while%d_body, e') and %s_while%d_invariant(start, e') ", f, number,
+                   f, number);
+        buf_printf(&out, "and %s_while%d_measure(e') < %s_while%d_measure(e) ", f, number, f, number);
+        buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_measure, %s_while%d_test, %s_while%d_body, ", f, number, f, number,
+                   f, number, f, number);
+        buf_add(&out, lemmas);
+        buf_add(&out, "), algebra; } ");
+        buf_printf(&out, "theorem %s_while%d_terminates(fn(num) -> value start) requires %s_while%d_invariant(start, start) ", f, number, f,
+                   number);
+        buf_printf(&out, "ensures exists fn(num) -> value e' where runs(start, While(%s_while%d_test, %s_while%d_body), e') ", f, number, f,
+                   number);
+        buf_printf(&out, "and %s_while%d_invariant(start, e') and test(e', %s_while%d_test) == Some(false) ", f, number, f, number);
+        buf_printf(&out, "{ while_terminates(fn(fn(num) -> value e) => %s_while%d_invariant(start, e), "
+                         "fn(fn(num) -> value e) => %s_while%d_measure(e), ", f, number, f, number);
+        buf_printf(&out, "%s_while%d_test, %s_while%d_body, start) by use(%s_while%d_bounded, %s_while%d_turn_ends); by use; } ", f, number, f,
+                   number, f, number, f, number);
+    }
+    s->at_line[s->at_count] = first->line;
+    s->at_text[s->at_count] = out;
+    s->at_count = s->at_count + 1;
+    free(inv.p);
+    free(names.p);
+    free(facts.p);
+}
+
 /* slice_loop
  *
- *   static int slice_loop(Slice *s, const Node *cond, const Node *body, const Node *update, Buf *out);
+ *   static int slice_loop(Slice *s, const Node *loop, const Node *cond, const Node *body, const Node *update, Buf *out);
  *
- * Writes a loop as While(f_whileN_test, f_whileN_body), and its test and body as specs of their own, so that a proof can name them.
+ * Writes a loop as While(f_whileN_test, f_whileN_body), and its test and body as specs of their own, so that a proof can name them, and what
+ * its invariant and decreases clauses say, with their checks: see loop_checks.
  *
  * Parameters
  *   s      - the translation
+ *   loop   - the N_WHILE or N_FOR
  *   cond   - the loop's condition
  *   body   - its block
  *   update - a for loop's update, run after the body, or NULL
@@ -478,15 +926,17 @@ static int slice_stmts(Slice *s, const Node *first, const Node *stop, const Node
  * Return value
  *   1, or 0 with the reason recorded.
  */
-static int slice_loop(Slice *s, const Node *cond, const Node *body, const Node *update, Buf *out)
+static int slice_loop(Slice *s, const Node *loop, const Node *cond, const Node *body, const Node *update, Buf *out)
 {
     Buf test = {NULL, 0, 0};
     Buf block = {NULL, 0, 0};
     int number;
     int ok;
+    int mark = s->local_count;
     buf_add(&test, "");
     buf_add(&block, "");
     ok = slice_cond(s, cond, &test) && slice_stmts(s, body->a, NULL, update, &block);
+    s->local_count = mark;
     if (ok) {
         s->loops = s->loops + 1;
         number = s->loops;
@@ -495,10 +945,56 @@ static int slice_loop(Slice *s, const Node *cond, const Node *body, const Node *
         buf_add(&s->specs, block.p);
         buf_add(&s->specs, "; } ");
         buf_printf(out, "While(%s_while%d_test, %s_while%d_body)", s->func, number, s->func, number);
+        loop_checks(s, loop, body, update, number);
     }
     free(test.p);
     free(block.p);
     return ok;
+}
+
+/* proofs_clauses
+ *
+ *   void proofs_clauses(const Node *program);
+ *
+ * Checks that every invariant and decreases clause proofs_take found is on a loop: between its condition and its body.
+ *
+ * Parameters
+ *   program - the syntax tree, or any statement in it
+ *
+ * Return value
+ *   None.
+ *
+ * Errors
+ *   A compile error for a clause on no loop.
+ */
+void proofs_clauses(const Node *program)
+{
+    const Node *n;
+    int i;
+    for (n = program; n != NULL; n = n->next) {
+        const Node *body = n->kind == N_WHILE ? n->b : n->kind == N_FOR ? n->d : NULL;
+        if (body != NULL) {
+            for (i = 0; i < clause_count; i = i + 1) {
+                if (strcmp(clauses[i].file, n->file) == 0 && clauses[i].line > n->line && clauses[i].line <= body->line) {
+                    clauses[i].claimed = 1;
+                }
+            }
+        }
+        if (n->kind != N_EXPR) {
+            proofs_clauses(n->a);
+            proofs_clauses(n->b);
+            proofs_clauses(n->c);
+            proofs_clauses(n->d);
+        }
+    }
+    if (program != NULL && program->kind == N_PROGRAM) {
+        for (i = 0; i < clause_count; i = i + 1) {
+            if (!clauses[i].claimed) {
+                mf_error(clauses[i].file, clauses[i].line, clauses[i].col,
+                         "an invariant or decreases goes between a loop's condition and its body", NULL);
+            }
+        }
+    }
 }
 
 /* slice_stmt
@@ -583,7 +1079,7 @@ static int slice_stmt(Slice *s, const Node *n, Buf *out)
         buf_add(out, ")");
         return ok;
     case N_WHILE:
-        ok = slice_loop(s, n->a, n->b, NULL, out);
+        ok = slice_loop(s, n, n->a, n->b, NULL, out);
         s->local_count = mark;
         return ok;
     case N_FOR:
@@ -594,7 +1090,7 @@ static int slice_stmt(Slice *s, const Node *n, Buf *out)
         ok = slice_stmt(s, n->a, out);
         if (ok) {
             buf_add(out, ", ");
-            ok = slice_loop(s, n->b, n->d, n->c, out);
+            ok = slice_loop(s, n, n->b, n->d, n->c, out);
         }
         buf_add(out, ")");
         s->local_count = mark;
@@ -693,7 +1189,7 @@ static int fp_name_ok(const char *name)
 
 /* slice_func
  *
- *   static int slice_func(const Node *f, Buf *out, const char **why, const Node **where);
+ *   static int slice_func(const Node *f, Buf *out, Buf *lines, int count, const char **why, const Node **where);
  *
  * Writes a function as data, if it is inside the slice: specs f_body, the function's statements, and f_result, the expression it returns, and a
  * spec for the test and the body of each loop. Its parameters are locals 0, 1, ... in order, and each declaration takes the next number.
@@ -701,6 +1197,8 @@ static int fp_name_ok(const char *name)
  * Parameters
  *   f     - the N_FUNC
  *   out   - receives the specs, on one line
+ *   lines - the output's lines, which receive what each loop's clauses say, on the line of its first clause
+ *   count - how many lines there are
  *   why   - receives why it is not in the slice
  *   where - receives the node that is not
  *
@@ -711,7 +1209,7 @@ static int fp_name_ok(const char *name)
  *   i64 add(i64 a, i64 b) { i64 c = a + b; ret c; } gives
  *   spec stmt add_body() { return Assign(2, Bin(Plus, Var(0), Var(1))); } spec exp add_result() { return Var(2); }
  */
-static int slice_func(const Node *f, Buf *out, const char **why, const Node **where)
+static int slice_func(const Node *f, Buf *out, Buf *lines, int count, const char **why, const Node **where)
 {
     static Slice s;
     Buf body = {NULL, 0, 0};
@@ -720,6 +1218,7 @@ static int slice_func(const Node *f, Buf *out, const char **why, const Node **wh
     const Node *last = NULL;
     const Node *n;
     int ok = 1;
+    int i;
     memset(&s, 0, sizeof s);
     s.func = f->text;
     buf_add(&s.specs, "");
@@ -753,9 +1252,17 @@ static int slice_func(const Node *f, Buf *out, const char **why, const Node **wh
         buf_printf(out, "; } spec exp %s_result() { return ", f->text);
         buf_add(out, result.p);
         buf_add(out, "; }");
+        for (i = 0; i < s.at_count; i = i + 1) {
+            if (s.at_line[i] >= 1 && s.at_line[i] <= count) {
+                buf_add(&lines[s.at_line[i] - 1], s.at_text[i].p);
+            }
+        }
     } else {
         *why = s.why;
         *where = s.where;
+    }
+    for (i = 0; i < s.at_count; i = i + 1) {
+        free(s.at_text[i].p);
     }
     free(s.specs.p);
     free(body.p);
@@ -894,7 +1401,7 @@ void proofs_write(const char *file, const char *items, const char *src, const No
             continue;
         }
         buf_add(&specs, "");
-        if (slice_func(f, &specs, &why, &where)) {
+        if (slice_func(f, &specs, lines, count, &why, &where)) {
             if (f->line >= 1 && f->line <= count) {
                 buf_add(&lines[f->line - 1], specs.p);
                 buf_add(&lines[f->line - 1], " ");

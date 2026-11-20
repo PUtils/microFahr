@@ -89,7 +89,32 @@ NOTES = [
     "x.fahr:35: note: main is not in the proofs' slice: it declares something other than an i64 with a value",
 ]
 
+# A loop with clauses, and the same loop without them.
+CLAUSED = """i64 count(i64 in 0..100 n) {
+    i64 in 0..100 i = 0;
+    i64 s = 0;
+    while (i < n)
+        invariant 0 <= i and i <= n
+            and s == 2 * i   // a comment in a clause is dropped
+        decreases n - i {
+        i = i + 1;
+        s = s + 2;
+    }
+    ret s;
+}
+i64 main() { ret 0; }
+"""
+UNCLAUSED = CLAUSED.replace("        invariant 0 <= i and i <= n\n", "").replace("            and s == 2 * i   // a comment in a clause is dropped\n", "") \
+                   .replace("        decreases n - i {", "    {")
+CLAUSE_LINE = ("spec bool count_while1_invariant(fn(num) -> value start, fn(num) -> value e) { return start(0) == e(0) and "
+               "(exists int n, int i, int s where e(0) == Num(n) and e(1) == Num(i) and e(2) == Num(s) and "
+               "(0 <= i and i <= n and s == 2 * i)); } "
+               "spec int count_while1_measure(fn(num) -> value e) { return match (e(0)) { Num(n) => match (e(1)) { Num(i) => "
+               "(n - i), Undefined => 0 }, Undefined => 0 }; } theorem count_while1_keeps(")
+
 REFUSED = [
+    ("i64 main() {\n    i64 x = 0;\n    invariant x == 0\n    ret x;\n}\n",
+     "x.fahr:3:5: error: an invariant or decreases goes between a loop's condition and its body"),
     ("theorem t(num a)\n    ensures a == a\n{\n    by simplify; }\ni64 main() { ret 0; }\n",
      "x.fahr:1:1: error: this proof item has no line starting with } to end it"),
     ("i64 main() { ret 0; }\nexample {\n    assert true;\n  }\n",
@@ -154,6 +179,25 @@ def check(mfc, bad):
             code, _, err = run([mfc, "--check", "x.fahr"], d)
             if code != 1 or message not in err:
                 bad.append(f"{mfc}: expected {message!r}, got status {code}:\n{err}")
+        # Clauses change nothing about the program, and are written on the first clause's line.
+        write("claused.fahr", CLAUSED)
+        write("unclaused.fahr", UNCLAUSED)
+        for name in ["claused", "unclaused"]:
+            code, _, err = run([mfc, "--nfb", name + ".fahr", "-o", name + ".nfb"], d)
+            if code != 0:
+                bad.append(f"{mfc}: {name}.fahr does not compile: {err}")
+                return
+        if open(os.path.join(d, "claused.nfb"), "rb").read() != open(os.path.join(d, "unclaused.nfb"), "rb").read():
+            bad.append(f"{mfc}: a loop with invariant and decreases compiles to different bytes than without them")
+        code, _, err = run([mfc, "--proofs", "claused.fp", "claused.fahr"], d)
+        lines = open(os.path.join(d, "claused.fp")).read().split("\n") if code == 0 else []
+        if code != 0 or len(lines) < 5 or not lines[4].startswith(CLAUSE_LINE) or "count_while1_terminates" not in lines[4] \
+                or lines[5] != "" or lines[6] != "":
+            bad.append(f"{mfc}: the clauses are not written as expected: {err}\n    " + "\n    ".join(l[:300] for l in lines[:8]))
+        write("twice.fahr", CLAUSED.replace("        decreases n - i {", "        decreases n - i\n        decreases n {"))
+        code, _, err = run([mfc, "--proofs", "twice.fp", "twice.fahr"], d)
+        if code != 1 or "a loop has one decreases" not in err:
+            bad.append(f"{mfc}: two decreases are not refused: {err}")
         code, _, err = run([mfc, "--proofs", "x.fp", "plain.fahr", "x.fahr"], d)
         if code != 2:
             bad.append(f"{mfc}: --proofs with two files should be refused as usage")
@@ -166,7 +210,7 @@ def main():
     if bad:
         print("FAIL proofs:\n  " + "\n  ".join(bad))
         return 1
-    print(f"PASS proofs: items left out of the program, written line for line, functions and labels as the slice's data, "
+    print(f"PASS proofs: items and loop clauses left out of the program, written line for line, functions, labels and invariants as the slice's data, "
           f"for {len(sys.argv) - 1} builds")
     return 0
 

@@ -301,6 +301,7 @@ int main(int argc, char **argv)
         lex_source(paths[i], sources[i], &tokens);
     }
     tree = parse_program(&tokens);
+    proofs_clauses(tree);
     if (mode != NULL && strcmp(mode, "--dump") == 0) {
         dump_node(tree);
         printf("\n");
