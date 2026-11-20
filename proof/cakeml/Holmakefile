@@ -1,0 +1,2 @@
+INCLUDES = .. $(HOLDIR)/src/integer $(CAKEMLDIR)/basis $(CAKEMLDIR)/compiler/parsing $(HOLDIR)/examples/formal-languages/context-free
+HOLHEAP = $(CAKEMLDIR)/basis/basis-heap

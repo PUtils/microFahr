@@ -1,0 +1,8 @@
+.hol/
+*Theory.sml
+*Theory.sig
+*Theory.dat
+*.uo
+*.ui
+*.dumpedheap
+slice.sexp

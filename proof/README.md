@@ -9,7 +9,12 @@ promise from tested code. Fahr extends the same definitions, so that ENOUGH!, wr
 machine it needs, the meaning of the source, a compiler, and `compiled_program_correct`: a program that runs to its end, compiled and started
 with its locals in place, reaches the end of its code with every local holding what the source says. No axioms, no `cheat`.
 
-`sliceProgScript.sml` turns the compiler into a CakeML program. It was compiled by CakeML's verified compiler to a native arm64 program on
+`sliceRulesScript.sml` is what proofs in programs use, through `mfc --proofs` and `make proofs` (see [docs/prover.md](../docs/prover.md)):
+`runs` taken apart one statement at a time, `while_rule` for a loop with an invariant, and `interp`, an interpreter with fuel proved equal to
+`runs`, which an `example` runs by evaluation. It builds on plain HOL4 in seconds.
+
+`cakeml/sliceProgScript.sml` turns the compiler into a CakeML program. It is in a directory of its own because it needs CakeML's basis heap,
+and theories built on that heap load all of CakeML's basis. It was compiled by CakeML's verified compiler to a native arm64 program on
 macOS, whose output ran on `nfrun` and gave the right answer.
 
 What the slice leaves out, all of it needed: fuel, byte encoding, locals in memory, calls, the checker, programs that do not end, the text
@@ -30,7 +35,8 @@ HOL4 takes about 15 minutes to build, and CakeML's `basis` about 35 more, with u
 
 ```bash
 export HOLDIR=path/to/HOL CAKEMLDIR=path/to/cakeml
-$HOLDIR/bin/Holmake sliceProgTheory
+$HOLDIR/bin/Holmake sliceRulesTheory               # the semantics and the rules, plain HOL4
+(cd cakeml && $HOLDIR/bin/Holmake sliceProgTheory)  # the CakeML translation
 ```
 
 ## The plan

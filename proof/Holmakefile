@@ -1,2 +1,2 @@
-INCLUDES = $(HOLDIR)/src/integer $(CAKEMLDIR)/basis $(CAKEMLDIR)/compiler/parsing $(HOLDIR)/examples/formal-languages/context-free
-HOLHEAP = $(CAKEMLDIR)/basis/basis-heap
+# The semantics and the rules for proofs, on plain HOL4. The CakeML translation, which needs CakeML's basis heap, is in cakeml/.
+INCLUDES = $(HOLDIR)/src/integer

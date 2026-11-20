@@ -18,6 +18,10 @@ mfc \- the MicroFahr compiler
 .B mfc \-\-dump
 .I file.fahr
 .RI [ file.fahr ...]
+.br
+.B mfc \-\-proofs
+.I proofs.fp
+.I file.fahr
 .SH DESCRIPTION
 .B mfc
 compiles MicroFahr source into an ordinary executable, which needs nothing else installed to run.
@@ -61,6 +65,20 @@ Checks the program, and writes nothing.
 .TP
 .B \-\-dump
 Prints the syntax tree.
+.TP
+.BI \-\-proofs " proofs.fp"
+Checks one source file, and writes its proofs to
+.IR proofs.fp ,
+for nanoFahr's prover: its
+.BR spec ,
+.B theorem
+and
+.B example
+items, each on its own lines, so line n of
+.I proofs.fp
+is line n of the source; a spec for each label whose value is a number; and each function inside the slice that proof/sliceScript.sml gives a meaning to, as data. Each function left out is named, with why. An item starts with its word at the start of a line, outside any braces, and ends at the next line that starts with }. Compiling leaves the items out, so they change nothing about the program.
+.B make proofs
+checks them. See docs/prover.md.
 .SH CAPABILITIES
 A program can only reach the outside world through capabilities, numbered in its
 .B host

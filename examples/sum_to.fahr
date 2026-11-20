@@ -1,0 +1,63 @@
+// Summing 1 to n, with a proof that it gives n * (n + 1) / 2 and an example checked by running it.
+// mfc examples/sum_to.fahr -o sum_to, then ./sum_to; echo $? prints 55. make proofs checks the proof.
+
+i64 sum_to(i64 in 0..1000000 n) {
+    i64 total = 0;
+    i64 in 0..1000000 i = 0;
+    while (i < n) {
+        i = i + 1;
+        total = total + i;
+    }
+    ret total;
+}
+
+i64 main() {
+    i64 s = sum_to(10) else { ret -1; };
+    ret s;
+}
+
+// mfc writes sum_to as data for the prover: sum_to_body is its statements, sum_to_result what it returns, and the loop is
+// While(sum_to_while1_test, sum_to_while1_body). Its locals are numbered: n is 0, total 1, i 2.
+
+example {
+    assert call(sum_to_body, sum_to_result, [Num(10)], 100) == Some(Num(55));
+    assert call(sum_to_body, sum_to_result, [Num(0)], 100) == Some(Num(0));
+}
+
+// One turn of the loop keeps what the loop keeps: i goes up by one, and total by the new i.
+theorem sum_to_turn(fn(num) -> value e, fn(num) -> value e', int n, int i, int t)
+    requires e(0) == Num(n) and e(2) == Num(i) and e(1) == Num(t)
+    requires 0 <= i and i <= n and n < 1000000 and 0 <= t and t <= 1000000 * i and 2 * t == i * (i + 1)
+    requires test(e, sum_to_while1_test) == Some(true)
+    requires runs(e, sum_to_while1_body, e')
+    ensures  exists int j, int u where e'(0) == Num(n) and e'(2) == Num(j) and e'(1) == Num(u)
+                 and 0 <= j and j <= n and 0 <= u and u <= 1000000 * j and 2 * u == j * (j + 1)
+{
+    have i < n by simplify(sum_to_while1_test, test, eval);
+    have 2 * (t + (i + 1)) == (i + 1) * (i + 1 + 1) by algebra;
+    by with i + 1, with t + (i + 1),
+       arith(sum_to_while1_body, runs_seq, runs_assign, update, eval, arith, fit, undefined_word);
+}
+
+// For any n in sum_to's range, 0 to 999999: if sum_to(n) ends, it returns t with 2 * t == n * (n + 1).
+theorem sum_to_sums(fn(num) -> value env, fn(num) -> value env', int n)
+    requires env(0) == Num(n)
+    requires 0 <= n and n < 1000000
+    requires runs(env, sum_to_body, env')
+    ensures  exists int t where eval(env', sum_to_result) == Num(t) and 2 * t == n * (n + 1)
+{
+    // Before the loop: total and i start at 0, and n stays where it is.
+    have exists fn(num) -> value start where
+            runs(start, While(sum_to_while1_test, sum_to_while1_body), env')
+            and start(0) == Num(n) and start(1) == Num(0) and start(2) == Num(0)
+        by with update(2, Num(0), update(1, Num(0), env)), simplify(sum_to_body, runs_seq, runs_assign, update, eval);
+    // The loop keeps i from 0 to n, and 2 * total == i * (i + 1).
+    while_rule(fn(fn(num) -> value e) => exists int i, int t where
+                   e(0) == Num(n) and e(2) == Num(i) and e(1) == Num(t)
+                   and 0 <= i and i <= n and 0 <= t and t <= 1000000 * i and 2 * t == i * (i + 1),
+               sum_to_while1_test, sum_to_while1_body, start, env')
+        by simplify, use(sum_to_turn);
+    // It stops when i is no longer below n, so i == n.
+    have i == n by simplify(sum_to_while1_test, test, eval), arith;
+    by with t, simplify(sum_to_result, eval);
+}

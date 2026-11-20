@@ -89,5 +89,7 @@ Node *parse_program(const TokenList *tokens);
 void dump_node(const Node *n);
 void check_program(Node *program);
 void generate_program(const char *file, Node *program, FILE *to, int64_t heap);
+char *proofs_take(const char *file, char *src);
+void proofs_write(const char *file, const char *items, const char *src, const Node *program, FILE *to);
 
 #endif

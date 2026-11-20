@@ -10,7 +10,7 @@ CCOMP  ?= ccomp
 CLANG  ?= clang
 PYTHON ?= python3
 BUILD   = build
-SRC     = src/main.c src/lex.c src/parse.c src/check.c src/gen.c
+SRC     = src/main.c src/lex.c src/parse.c src/check.c src/gen.c src/proofs.c
 HDR     = src/lex.h src/ast.h host/mfrun.h
 
 # mfc carries nanoFahr's assembler, tools/nfas.c, and its runner inside itself. Tested against nanoFahr's main at 36337e9.
@@ -36,7 +36,7 @@ endif
 RAYLIB      ?= /opt/homebrew
 RAYLIB_LIBS ?= -framework Cocoa -framework IOKit -framework OpenGL -framework CoreVideo -framework CoreAudio -framework AudioToolbox
 
-.PHONY: all test clean install
+.PHONY: all test clean install proofs
 
 # First, so that a bare make builds and never installs.
 all: $(BUILD)/mfc
@@ -94,6 +94,13 @@ test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun
 	$(PYTHON) tests/check_reference.py $(BUILD)/mfc
 	$(PYTHON) tools/gen_internals.py --check
 	$(PYTHON) tests/gen.py $(BUILD)/mfc $(BUILD)/mfc_asan
+	$(PYTHON) tests/proofs.py $(BUILD)/mfc $(BUILD)/mfc_asan
+
+# The proofs in the examples, checked by nanoFahr's prover: tools/proofs.py. It needs HOLDIR, and the prover, which is in nanoFahr's prover/.
+PROVER ?= $(NANOFAHR)/prover
+
+proofs: $(BUILD)/mfc
+	$(PYTHON) tools/proofs.py $(BUILD)/mfc $(PROVER) examples/*.fahr
 
 clean:
 	rm -rf $(BUILD)

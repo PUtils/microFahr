@@ -1,73 +1,91 @@
-# Proofs in mfc: a proposal
+# Proofs in mfc
 
-**Status: proposal, 2026-11-19. Nothing built here; three decisions are open, at the end.**
+**Status: built, 2026-11-20.** `mfc --proofs` and `make proofs` work, and `examples/sum_to.fahr` is proved. The first form of
+the proposal of 2026-11-19, with the choices made then: the slice's semantics as it is, a `.fp` file for nanoFahr's prover, and
+labels with a number as specs.
 
-nanoFahr's [prover design](https://github.com/PUtils/nanoFahr/blob/main/docs/design/prover.md) wants proofs about programs to
-live in the program: `spec` functions, `theorem` blocks and `example` blocks next to the code, with the language's semantics as
-definitions (its step 7). Its first slice is built, in nanoFahr's `prover/`: a surface language in Fahr's brace style, a parser
-and printer, and an elaborator to HOL4 terms and tactics, so HOL4's kernel checks every theorem. It ported nanoFahr's
-`isolationScript.sml` and states the same theorems exactly. This page is how `mfc` could use it, in the smallest form that is
-still useful.
+nanoFahr's [prover design](https://github.com/PUtils/nanoFahr/blob/main/docs/design/prover.md) wants proofs about programs to live
+in the program: `spec` functions, `theorem` blocks and `example` blocks next to the code, with the language's semantics as
+definitions. Its first slice is in nanoFahr's `prover/`: a surface language in Fahr's brace style, elaborated to HOL4 terms and
+tactics, so HOL4's kernel checks every theorem. This is how `mfc` uses it.
 
-## What exists to build on
+```
+i64 sum_to(i64 in 0..1000000 n) {
+    i64 total = 0;
+    i64 in 0..1000000 i = 0;
+    while (i < n) {
+        i = i + 1;
+        total = total + i;
+    }
+    ret total;
+}
 
-- **The prover** reads `.fp` files: `import`, `spec`, `theorem`, `example`. It elaborates specs, theorems and examples. It
-  parses programs with `ensures` and loop `invariant`s, and refuses to elaborate them.
-- **A semantics of a slice of microFahr,** in [`proof/sliceScript.sml`](../proof/sliceScript.sml): `i64` values with
-  `Undefined`, numbered locals, `+ - *`, `<` and `==`, `if` and `while`, as the relation `runs env st env'`, with a compiler
-  and `compiled_program_correct`. It is built with the same HOL4 commit as nanoFahr, `1fd05b5`, so the prover can import it.
-- **`mfc`** compiles the whole language with its own lexer, in C. Its lexer would not read the prover's text: `'a` would start a
-  character, and `my-value` is one name.
+example {
+    assert call(sum_to_body, sum_to_result, [Num(10)], 100) == Some(Num(55));
+}
 
-## The proposal
+theorem sum_to_sums(fn(num) -> value env, fn(num) -> value env', int n)
+    requires env(0) == Num(n)
+    requires 0 <= n and n < 1000000
+    requires runs(env, sum_to_body, env')
+    ensures  exists int t where eval(env', sum_to_result) == Num(t) and 2 * t == n * (n + 1)
+{
+    ...
+}
+```
 
-1. **`mfc` accepts top-level `spec`, `theorem` and `example` items** in a `.fahr` file. It finds each by its keyword and its
-   matching brace, before lexing, and blanks it out of what it compiles, so line numbers do not move. Nothing about the
-   program changes: a file with these items compiles to the same bytes as without them.
-2. **`mfc --proofs out.fp`** writes those items to `out.fp`, every other line left empty, so an error the prover reports at
-   `out.fp:42` is about line 42 of the `.fahr` file. It adds `import slice;` at the top.
-3. **Functions inside the slice are written into `out.fp` as data:** each `i64` function using only locals, `+ - *`, `<`,
-   `==`, `if`, `while` and a final `ret` becomes `spec stmt f_body() { return Seq(Assign(0, Const(0)), While(...)); }`, the
-   slice's own syntax tree. A theorem is then about what the function means:
+## How it works
 
-   ```
-   i64 sum_to(i64 n) {
-       i64 total = 0;
-       i64 i = 0;
-       while (i < n) { i = i + 1; total = total + i; }
-       ret total;
-   }
+1. **`mfc` takes the items out before it lexes.** An item starts with `spec`, `theorem` or `example` at the start of a line,
+   outside any braces, and ends at the next line that starts with `}`. Its text becomes spaces, so the program's lines do not
+   move. A file with items compiles to the same bytes as without them, and `tests/proofs.py` checks that it does.
+2. **`mfc --proofs out.fp file.fahr`** writes the items to `out.fp`, each on its own lines, with the `//` comment just above
+   each. Every other line is empty, apart from what the next two points put there. So an error the prover reports at
+   `out.fp:42` is about line 42 of the `.fahr` file, and `make proofs` reports it so. Line 1 starts with
+   `import slice, sliceRules;`.
+3. **A label whose value is a number** becomes `spec num W() { return 16; }`, on the label's line. A label whose name is not a
+   name in the prover, such as `my-label`, is named on stderr instead.
+4. **A function inside the slice is written as data,** on the line of its name: `spec stmt f_body()` is its statements as the
+   slice's syntax tree, `spec exp f_result()` what it returns, and each loop's test and body are specs of their own,
+   `f_while1_test` and `f_while1_body`, so a proof can name them. The parameters are locals 0, 1, ... in order, and each
+   declaration takes the next number. A function is in the slice if it returns `i64`, takes `i64` by value, ends with one `ret`
+   of a value, and uses only declarations of `i64` with a value, assignments to locals, `++`, `--`, `if`, `while`, `for` and
+   blocks, with `+ - *` of numbers and locals, and `<`, `>` and `==`. A range type, as in `i64 in 0..1000000 n`, is allowed: the
+   checker proves it wherever it is written, so it changes nothing about what the body does. A parameter's range is what a
+   theorem about the function takes as a requires. Each function left out is named on stderr, with why.
+5. **`make proofs`** runs `tools/proofs.py`: for each example with an item, `mfc --proofs`, then the prover in
+   `build/proofs/NAME/`, with `HOLDIR` set and nanoFahr's prover at `PROVER`, by default `../nanoFahr/prover`. A failed proof
+   fails, at its `.fahr` line, with what is left to show. So does a theorem that rests on an oracle or an axiom.
 
-   theorem sum_to_sums(fn(num) -> value env, fn(num) -> value env', int n)
-       requires env(0) == Num(n)
-       requires 0 <= n and n < 1000
-       requires runs(env, sum_to_body, env')
-       ensures  exists int t where env'(1) == Num(t) and 2 * t == n * (n + 1)
-   { ... }
-   ```
+The theories a proof uses are in [`proof/`](../proof/README.md): `slice`, the meaning of the source, `runs env s env'`, and
+`sliceRules`:
 
-   `mfc` decides which functions are in the slice, and says so for each one it leaves out.
-4. **`make proofs`** runs `mfc --proofs` on each example and hands the result to the prover, with nanoFahr beside this
-   repository, as the build already expects. A failed proof fails the build, at the `.fahr` line.
+| | What it is |
+|---|---|
+| `runs_skip`, `runs_assign`, `runs_seq`, `runs_if` | `runs` taken apart one statement at a time |
+| `while_rule` | A loop that runs to its end keeps any invariant its body keeps, and stops where its test is false |
+| `interp`, `runs_iff_interp` | An interpreter with fuel, proved equal to `runs` |
+| `call`, `call_runs` | A function run on its arguments by the interpreter, every other local `Undefined`, which is what an `example` evaluates; and its result proved to be one `runs` gives |
+
+## What `sum_to` shows
+
+`sum_to_sums` is proved by HOL4's kernel, with no oracle or axiom. For every `n` from 0 to 999999, if `sum_to`'s body runs to
+its end, it returns `t` with `2 * t == n * (n + 1)`, in the slice's meaning of the source. The proof is three steps around
+`while_rule` and an invariant. Its one loop turn is a theorem of its own, `sum_to_turn`, which needs `algebra` for
+`2 * (t + i + 1) == (i + 1) * (i + 2)` and `arith` for the bounds that keep every sum from being `Undefined`. The example runs
+`sum_to(10)` and `sum_to(0)` by evaluation.
 
 **What this proves, and what it does not.** A theorem about `sum_to_body` is about what the source means, in the slice's
-semantics. It is not about the bytes `mfc` produces: those come from `gen.c`, which is not proved, and the slice's own compiler is
-a different one. The link to the machine comes with step 5 of [the proof plan](../proof/README.md). Until then a theorem says
-what the source means, which is already more than a test says. And `mfc`'s translation of a function into the slice's tree is
-C, so it is trusted the way a parser is: the printed tree is in `out.fp` for a reader to compare.
+semantics. It is not about the bytes `mfc` produces. Those come from `gen.c`, which is not proved, and the slice's own compiler is
+a different one. The link to the machine comes with step 5 of [the proof plan](../proof/README.md). `mfc`'s translation of a
+function into the slice's tree is C, and is trusted the way a parser is: the tree is in the `.fp` file for a reader to compare,
+and `tests/proofs.py` checks it on a set of functions. `sum_to_sums` is partial correctness: it says what the loop gives if it
+ends, not that it ends.
 
-**What it needs that is not there:** an executable form of `runs`, so `example` blocks can run a function by evaluation (a
-fuel-bounded interpreter, proved equal to `runs`), and a Hoare-style rule for `while`, so the loop `invariant` of the design
-can be checked instead of proved by hand each time. Both are HOL work in `proof/`.
+## What is left
 
-## Open decisions
-
-1. **How much of microFahr's semantics.** (a) The slice as it is: `i64`, locals, `if`, `while`, nothing else. Small, and it
-   exists. (b) The slice grown first to calls and arrays, so the design's own example, Life's `count`, can be stated; weeks of
-   HOL work before anything is usable. (c) No semantics yet: `spec`, `theorem` and `example` live next to the code and are
-   checked, but cannot mention it. Plumbing only. **Recommended: (a).**
-2. **What `mfc` emits.** (i) A `.fp` file for nanoFahr's prover, which stays in nanoFahr. (ii) The prover moved to a repository
-   of its own, which both import. (iii) HOL4 script directly, without the prover's syntax. **Recommended: (i)** now, and (ii) when
-   Fahr needs it too.
-3. **Labels.** Proofs about Life need `W` and `H`. (a) Each label with a number for its value becomes `spec num W() { return 16; }`
-   in `out.fp`, so a theorem uses the same name. (b) Labels are not visible in proofs. **Recommended: (a).**
+- **Termination:** `while_rule` is partial correctness. A rule with a `decreases` measure would prove that a loop ends.
+- **The loop `invariant` of the design,** written in the code and checked, instead of stated in a proof's lemma call.
+- **Labels are `num`:** a label used with an `i64`'s value in a theorem needs a conversion the prover does not have yet. So
+  `sum_to` writes its bound as a number.
+- **Calls and arrays in the slice,** so that Life's `count` can be stated. That is HOL work in `proof/`, then `mfc`'s translation.
