@@ -1,0 +1,40 @@
+// How many of 0 .. n - 1 are below 500: a loop whose body has an if, with its invariant checked where it is written.
+// mfc examples/count_low.fahr -o count_low, then ./count_low; echo $? prints 244, which is 500 modulo 256. make proofs checks it.
+i64 count_low(i64 in 0..1000 n) {
+    i64 in 0..1000 i = 0;
+    i64 c = 0;
+    while (i < n)
+        invariant 0 <= i and i <= n and n < 1000 and 0 <= c and c <= i
+        decreases n - i
+    {
+        if (i < 500) {
+            c = c + 1;
+        }
+        i = i + 1;
+    }
+    ret c;
+}
+
+i64 main() {
+    i64 c = count_low(600) else { ret -1; };
+    ret c;
+}
+
+example {
+    assert call(count_low_body, count_low_result, [Num(600)], 100000) == Some(Num(500));
+}
+
+// For any n in count_low's range, count_low ends, and what it counts is between 0 and n.
+theorem count_low_correct(fn(num) -> value env, int n)
+    requires env(0) == Num(n)
+    requires 0 <= n and n < 1000
+    ensures  exists fn(num) -> value env', int c where
+                 runs(env, count_low_body, env') and eval(env', count_low_result) == Num(c) and 0 <= c and c <= n
+{
+    // Before the loop: i and c are 0, so the invariant holds, and the loop ends.
+    let start = update(2, Num(0), update(1, Num(0), env));
+    count_low_while1_terminates(start) by arith(count_low_while1_invariant, update);
+    have exists int c where e'(2) == Num(c) and 0 <= c and c <= n
+        by arith(count_low_while1_invariant, count_low_while1_test, test, eval, update);
+    by with e', with c, simplify(count_low_body, count_low_result, runs_seq, runs_assign, update, eval);
+}

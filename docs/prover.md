@@ -71,8 +71,8 @@ theorem sum_to_correct(fn(num) -> value env, int n)
    - From those, by the slice's rules: `f_while1_result`, where the loop ends the invariant holds and the test is false, and,
      with a measure, `f_while1_terminates`, the loop ends.
 
-   **Nobody writes these proofs:** the prover's methods prove them, `strip`, `arith` with the loop's definitions and the slice's
-   rules, then `algebra`. So the invariant is checked where it is written: one that is false, or too weak to show itself kept,
+   **Nobody writes these proofs:** the prover's methods prove them, `strip`, `arith` with the loop's definitions, the labels and
+   the slice's rules, `split_ifs` on the body's `if`s where a turn has to be shown to end, then `algebra`. So the invariant is checked where it is written: one that is false, or too weak to show itself kept,
    is refused at the line of the loop's first clause, with what was left to show. A proof about the function uses `_result` or
    `_terminates`, and shows the invariant where the loop starts. A clause on no loop is a compile error in every build; one on a
    loop with a loop inside it is refused, as not checked yet.
@@ -102,7 +102,11 @@ needs `algebra` for `2 * (t + i + 1) == (i + 1) * (i + 2)`, and `arith` for the 
 `sum_to_while1_terminates`, and reads off where the loop ends: `i` is not below `n` and at most `n`, so it is `n`. With
 `runs_deterministic`, it has no other end. Changing the invariant's equation to `2 * total == i * i` is refused at line 8.
 
-The example runs `sum_to(10)` and `sum_to(0)` by evaluation.
+The example runs `sum_to(10)` and `sum_to(0)` by evaluation. Its bound is the label `LIMIT`, a `num`, which the theorem uses as
+`to_int(LIMIT)`.
+
+`examples/count_low.fahr` counts how many of `0 .. n - 1` are below 500: a loop whose body has an `if`. Its checks go through the
+same way, the `if` split into its two cases, and `count_low_correct` proves it ends with a count from 0 to `n`.
 
 **What this proves, and what it does not.** A theorem about `sum_to_body` is about what the source means, in the slice's
 semantics. It is not about the bytes `mfc` produces. Those come from `gen.c`, which is not proved, and the slice's own compiler is
@@ -112,9 +116,6 @@ and `tests/proofs.py` checks it on a set of functions.
 
 ## What is left
 
-- **Invariants on nested loops,** whose outer check needs the inner loop's `_result`. Loop bodies with an `if` are written, and
-  the checks' methods have not been tried on one yet.
+- **Invariants on nested loops,** whose outer check needs the inner loop's `_result`: refused for now.
 - **Where the loop starts:** that the invariant holds there is still shown by the proof that uses the loop.
-- **Labels are `num`:** a label used with an `i64`'s value in a theorem needs a conversion the prover does not have yet. So
-  `sum_to` writes its bound as a number.
 - **Calls and arrays in the slice,** so that Life's `count` can be stated. That is HOL work in `proof/`, then `mfc`'s translation.

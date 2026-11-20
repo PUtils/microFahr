@@ -35,6 +35,9 @@ typedef struct {
 static Clause clauses[MAX_CLAUSES];
 static int clause_count;
 
+/* ", W, H" for the labels written as specs, so that the loops' checks can use what they are. */
+static Buf label_facts;
+
 /* buf_add
  *
  *   static void buf_add(Buf *b, const char *s);
@@ -785,6 +788,7 @@ static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node
     Buf names = {NULL, 0, 0};
     Buf facts = {NULL, 0, 0};
     Buf out = {NULL, 0, 0};
+    Buf b2 = {NULL, 0, 0};
     const Clause *measure = NULL;
     const Clause *first = NULL;
     const char *f = s->func;
@@ -861,7 +865,9 @@ static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node
     }
     /* The checks. Each is proved by the prover's methods alone, so an invariant that does not hold, or is not strong enough to
        show itself kept, is refused at its line, with what is left to show. */
-    lemmas = "test, eval, runs_seq, runs_assign, runs_if, runs_skip, update, arith, fit, undefined_word";
+    buf_add(&b2, "test, eval, runs_seq, runs_assign, runs_if, runs_skip, update, arith, fit, undefined_word");
+    buf_add(&b2, label_facts.p != NULL ? label_facts.p : "");
+    lemmas = b2.p;
     buf_printf(&out, "theorem %s_while%d_keeps(fn(num) -> value start, fn(num) -> value e, fn(num) -> value e') "
                      "requires %s_while%d_invariant(start, e) and test(e, %s_while%d_test) == Some(true) ", f, number, f, number, f, number);
     buf_printf(&out, "requires runs(e, %s_while%d_body, e') ensures %s_while%d_invariant(start, e') ", f, number, f, number);
@@ -879,16 +885,28 @@ static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node
         buf_printf(&out, "theorem %s_while%d_bounded(fn(num) -> value start, fn(num) -> value e) requires %s_while%d_invariant(start, e) ",
                    f, number, f, number);
         buf_printf(&out, "ensures 0 <= %s_while%d_measure(e) and (exists bool v where test(e, %s_while%d_test) == Some(v)) ", f, number, f, number);
-        buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_measure, %s_while%d_test, test, eval); } ", f, number, f, number, f,
+        buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_measure, %s_while%d_test, test, eval", f, number, f, number, f,
                    number);
+        buf_add(&out, label_facts.p != NULL ? label_facts.p : "");
+        buf_add(&out, "); } ");
         buf_printf(&out, "theorem %s_while%d_turn_ends(fn(num) -> value start, fn(num) -> value e) "
                          "requires %s_while%d_invariant(start, e) and test(e, %s_while%d_test) == Some(true) ", f, number, f, number, f, number);
         buf_printf(&out, "ensures exists fn(num) -> value e' where runs(e, %s_while%d_body, e') and %s_while%d_invariant(start, e') ", f, number,
                    f, number);
         buf_printf(&out, "and %s_while%d_measure(e') < %s_while%d_measure(e) ", f, number, f, number);
-        buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_measure, %s_while%d_test, %s_while%d_body, ", f, number, f, number,
-                   f, number, f, number);
-        buf_add(&out, lemmas);
+        /* The body's ifs: runs_if_cond turns each into a condition, split_ifs splits on it, and arith goes on in each case. */
+        free(b2.p);
+        b2.p = NULL;
+        b2.len = 0;
+        b2.cap = 0;
+        buf_printf(&b2, "%s_while%d_invariant, %s_while%d_measure, %s_while%d_test, %s_while%d_body, ", f, number, f, number, f, number, f,
+                   number);
+        buf_add(&b2, "test, eval, runs_seq, runs_assign, runs_if_cond, runs_skip, update, arith, fit, undefined_word");
+        buf_add(&b2, label_facts.p != NULL ? label_facts.p : "");
+        buf_add(&out, "{ by strip, arith(");
+        buf_add(&out, b2.p);
+        buf_add(&out, "), split_ifs, arith(");
+        buf_add(&out, b2.p);
         buf_add(&out, "), algebra; } ");
         buf_printf(&out, "theorem %s_while%d_terminates(fn(num) -> value start) requires %s_while%d_invariant(start, start) ", f, number, f,
                    number);
@@ -906,6 +924,7 @@ static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node
     free(inv.p);
     free(names.p);
     free(facts.p);
+    free(b2.p);
 }
 
 /* slice_loop
@@ -1382,6 +1401,7 @@ void proofs_write(const char *file, const char *items, const char *src, const No
         if (label_value(p, name, sizeof name, &value)) {
             if (fp_name_ok(name)) {
                 buf_printf(&lines[line], "spec num %s() { return %llu; } ", name, value);
+                buf_printf(&label_facts, ", %s", name);
             } else {
                 fprintf(stderr, "%s:%d: note: the label %s is not a name in the prover, so proofs cannot use it\n", file, line + 1, name);
             }

@@ -34,6 +34,14 @@ Proof
   rw[Once runs_cases] >> metis_tac[]
 QED
 
+(* The same, with the test's value as a condition, so that a proof can split on it. *)
+Theorem runs_if_cond:
+  !c a b env env'.
+    runs env (If c a b) env' <=> ?v. test env c = SOME v /\ if v then runs env a env' else runs env b env'
+Proof
+  rw[runs_if] >> Cases_on `test env c` >> simp[] >> Cases_on `x` >> simp[]
+QED
+
 (* A loop that runs to its end keeps any invariant its body keeps, and stops where its test is false. *)
 Theorem while_rule:
   !P c b env env'.

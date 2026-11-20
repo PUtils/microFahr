@@ -1,11 +1,13 @@
 // Summing 1 to n, with a checked loop invariant, a proof that it ends and gives n * (n + 1) / 2, and an example checked by running it.
 // mfc examples/sum_to.fahr -o sum_to, then ./sum_to; echo $? prints 55. make proofs checks the proof.
 
-i64 sum_to(i64 in 0..1000000 n) {
+@LIMIT (1000000)
+
+i64 sum_to(i64 in 0..LIMIT n) {
     i64 total = 0;
-    i64 in 0..1000000 i = 0;
+    i64 in 0..LIMIT i = 0;
     while (i < n)
-        invariant 0 <= i and i <= n and n < 1000000
+        invariant 0 <= i and i <= n and n < to_int(LIMIT)
         invariant 0 <= total and total <= 1000000 * i and 2 * total == i * (i + 1)
         decreases n - i
     {
@@ -30,17 +32,17 @@ example {
     assert call(sum_to_body, sum_to_result, [Num(0)], 100) == Some(Num(0));
 }
 
-// For any n in sum_to's range, 0 to 999999: sum_to ends, and returns t with 2 * t == n * (n + 1).
+// For any n in sum_to's range, 0 to LIMIT - 1: sum_to ends, and returns t with 2 * t == n * (n + 1).
 // runs_deterministic says it has no other end.
 theorem sum_to_correct(fn(num) -> value env, int n)
     requires env(0) == Num(n)
-    requires 0 <= n and n < 1000000
+    requires 0 <= n and n < to_int(LIMIT)
     ensures  exists fn(num) -> value env', int t where
                  runs(env, sum_to_body, env') and eval(env', sum_to_result) == Num(t) and 2 * t == n * (n + 1)
 {
     // Before the loop: total and i are 0, so the invariant holds, and the loop ends.
     let start = update(2, Num(0), update(1, Num(0), env));
-    sum_to_while1_terminates(start) by arith(sum_to_while1_invariant, update);
+    sum_to_while1_terminates(start) by arith(sum_to_while1_invariant, update, LIMIT);
     // Where it ends, i is not below n, and at most n, so it is n.
     have exists int i, int total where e'(2) == Num(i) and e'(1) == Num(total)
             and i <= n and not (i < n) and 2 * total == i * (i + 1)
