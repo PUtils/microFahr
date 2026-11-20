@@ -10,7 +10,8 @@ machine it needs, the meaning of the source, a compiler, and `compiled_program_c
 with its locals in place, reaches the end of its code with every local holding what the source says. No axioms, no `cheat`.
 
 `sliceRulesScript.sml` is what proofs in programs use, through `mfc --proofs` and `make proofs` (see [docs/prover.md](../docs/prover.md)):
-`runs` taken apart one statement at a time, `while_rule` for a loop with an invariant, and `interp`, an interpreter with fuel proved equal to
+`runs` taken apart one statement at a time, `while_rule` for a loop with an invariant, `while_terminates` for one that ends by a measure,
+`runs_deterministic`, and `interp`, an interpreter with fuel proved equal to
 `runs`, which an `example` runs by evaluation. It builds on plain HOL4 in seconds.
 
 `cakeml/sliceProgScript.sml` turns the compiler into a CakeML program. It is in a directory of its own because it needs CakeML's basis heap,

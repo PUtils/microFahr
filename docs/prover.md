@@ -1,6 +1,7 @@
 # Proofs in mfc
 
-**Status: built, 2026-11-20.** `mfc --proofs` and `make proofs` work, and `examples/sum_to.fahr` is proved. The first form of
+**Status: built, 2026-11-20.** `mfc --proofs` and `make proofs` work, and `examples/sum_to.fahr` is proved: it ends, and returns
+what it should. The first form of
 the proposal of 2026-11-19, with the choices made then: the slice's semantics as it is, a `.fp` file for nanoFahr's prover, and
 labels with a number as specs.
 
@@ -64,27 +65,33 @@ The theories a proof uses are in [`proof/`](../proof/README.md): `slice`, the me
 |---|---|
 | `runs_skip`, `runs_assign`, `runs_seq`, `runs_if` | `runs` taken apart one statement at a time |
 | `while_rule` | A loop that runs to its end keeps any invariant its body keeps, and stops where its test is false |
+| `while_terminates` | A loop ends, if each turn of its body ends, keeps the invariant and takes an `int` measure down, which the invariant keeps from going below 0 |
+| `runs_deterministic` | A statement that ends ends in one place |
 | `interp`, `runs_iff_interp` | An interpreter with fuel, proved equal to `runs` |
 | `call`, `call_runs` | A function run on its arguments by the interpreter, every other local `Undefined`, which is what an `example` evaluates; and its result proved to be one `runs` gives |
 
 ## What `sum_to` shows
 
-`sum_to_sums` is proved by HOL4's kernel, with no oracle or axiom. For every `n` from 0 to 999999, if `sum_to`'s body runs to
-its end, it returns `t` with `2 * t == n * (n + 1)`, in the slice's meaning of the source. The proof is three steps around
-`while_rule` and an invariant. Its one loop turn is a theorem of its own, `sum_to_turn`, which needs `algebra` for
-`2 * (t + i + 1) == (i + 1) * (i + 2)` and `arith` for the bounds that keep every sum from being `Undefined`. The example runs
-`sum_to(10)` and `sum_to(0)` by evaluation.
+Five theorems, proved by HOL4's kernel, with no oracle or axiom, in the slice's meaning of the source:
+
+- `sum_to_sums`: for every `n` from 0 to 999999, if `sum_to`'s body runs to its end, it returns `t` with
+  `2 * t == n * (n + 1)`. Three steps around `while_rule` and an invariant. Its loop turn is `sum_to_turn`, which needs
+  `algebra` for `2 * (t + i + 1) == (i + 1) * (i + 2)` and `arith` for the bounds that keep every sum from being `Undefined`.
+- `sum_to_ends`: for the same `n`, the body ends. `while_terminates` with the same invariant, less its equation, and the measure
+  `sum_to_left`, `n - i`; its turn is `sum_to_turn_ends`, which shows the turn's end state and that `n - i` goes down.
+- `sum_to_correct`: the two together. It ends, and what it returns is `t` with `2 * t == n * (n + 1)`. With
+  `runs_deterministic`, it has no other end.
+
+The example runs `sum_to(10)` and `sum_to(0)` by evaluation.
 
 **What this proves, and what it does not.** A theorem about `sum_to_body` is about what the source means, in the slice's
 semantics. It is not about the bytes `mfc` produces. Those come from `gen.c`, which is not proved, and the slice's own compiler is
 a different one. The link to the machine comes with step 5 of [the proof plan](../proof/README.md). `mfc`'s translation of a
 function into the slice's tree is C, and is trusted the way a parser is: the tree is in the `.fp` file for a reader to compare,
-and `tests/proofs.py` checks it on a set of functions. `sum_to_sums` is partial correctness: it says what the loop gives if it
-ends, not that it ends.
+and `tests/proofs.py` checks it on a set of functions.
 
 ## What is left
 
-- **Termination:** `while_rule` is partial correctness. A rule with a `decreases` measure would prove that a loop ends.
 - **The loop `invariant` of the design,** written in the code and checked, instead of stated in a proof's lemma call.
 - **Labels are `num`:** a label used with an `i64`'s value in a theorem needs a conversion the prover does not have yet. So
   `sum_to` writes its bound as a number.

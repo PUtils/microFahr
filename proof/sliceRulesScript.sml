@@ -1,4 +1,5 @@
-(* What proofs about slice programs use: runs taken apart one statement at a time, a rule for while with an invariant, and an
+(* What proofs about slice programs use: runs taken apart one statement at a time, rules for while with an invariant, one of them
+   with a measure, so that a loop is proved to end, and an
    interpreter, proved to agree with runs, so that an example can run a function by evaluation. *)
 Theory sliceRules
 Ancestors
@@ -44,6 +45,38 @@ Proof
   >- metis_tac[] >>
   qpat_x_assum `runs _ _ _` kall_tac >> qpat_x_assum `P env` kall_tac >>
   ho_match_mp_tac runs_strongind >> SIMP_TAC (srw_ss()) [] >> metis_tac[]
+QED
+
+(* A loop ends if its invariant holds, the test has a value wherever the invariant holds, and each turn of the body ends, keeps the
+   invariant and takes the measure down, which the invariant keeps from going below 0. Then it stops where its test is false. *)
+Theorem while_terminates:
+  !P M c b env.
+    P env /\ (!e. P e ==> 0 <= M e /\ ?v. test e c = SOME v) /\
+    (!e. P e /\ test e c = SOME T ==> ?e'. runs e b e' /\ P e' /\ M e' < M e) ==>
+    ?env'. runs env (While c b) env' /\ P env' /\ test env' c = SOME F
+Proof
+  rpt gen_tac >> strip_tac >>
+  qsuff_tac `!k x. integer$Num (M x) = k /\ P x ==> ?y. runs x (While c b) y /\ P y /\ test y c = SOME F`
+  >- metis_tac[] >>
+  completeInduct_on `k` >> rpt strip_tac >>
+  `0 <= M x /\ ?v. test x c = SOME v` by metis_tac[] >>
+  Cases_on `v`
+  >- (`?x'. runs x b x' /\ P x' /\ M x' < M x` by metis_tac[] >>
+      `0 <= M x'` by metis_tac[] >>
+      `integer$Num (M x') < integer$Num (M x)` by intLib.ARITH_TAC >>
+      first_x_assum (qspec_then `integer$Num (M x')` mp_tac) >> impl_tac >- gvs[] >>
+      disch_then (qspec_then `x'` mp_tac) >> impl_tac >- simp[] >> strip_tac >>
+      qexists `y` >> simp[] >> simp[Once runs_cases] >> metis_tac[])
+  >- (qexists `x` >> simp[Once runs_cases])
+QED
+
+(* A statement that ends ends in one place, so a theorem about every end is about the one it has. *)
+Theorem runs_deterministic:
+  !env s e1 e2. runs env s e1 /\ runs env s e2 ==> e1 = e2
+Proof
+  `!env s e1. runs env s e1 ==> !e2. runs env s e2 ==> e1 = e2` suffices_by metis_tac[] >>
+  ho_match_mp_tac runs_ind >> rpt strip_tac >>
+  qpat_x_assum `runs _ _ e2` (strip_assume_tac o ONCE_REWRITE_RULE [runs_cases]) >> gvs[] >> metis_tac[]
 QED
 
 (* ---- An interpreter, with fuel, equal to runs ---- *)
