@@ -1,7 +1,7 @@
 # Proofs in mfc
 
 **Status: built, 2026-11-20.** `mfc --proofs` and `make proofs` work, loop invariants and measures written in the code are
-checked, and `examples/sum_to.fahr` is proved: it ends, and returns what it should. The first form of
+checked, and `examples/sum_to.mfahr` is proved: it ends, and returns what it should. The first form of
 the proposal of 2026-11-19, with the choices made then: the slice's semantics as it is, a `.fp` file for nanoFahr's prover, and
 labels with a number as specs.
 
@@ -46,9 +46,9 @@ theorem sum_to_correct(fn(num) -> value env, int n)
 1. **`mfc` takes the items out before it lexes.** An item starts with `spec`, `theorem` or `example` at the start of a line,
    outside any braces, and ends at the next line that starts with `}`. Its text becomes spaces, so the program's lines do not
    move. A file with items compiles to the same bytes as without them, and `tests/proofs.py` checks that it does.
-2. **`mfc --proofs out.fp file.fahr`** writes the items to `out.fp`, each on its own lines, with the `//` comment just above
+2. **`mfc --proofs out.fp file.mfahr`** writes the items to `out.fp`, each on its own lines, with the `//` comment just above
    each. Every other line is empty, apart from what the next two points put there. So an error the prover reports at
-   `out.fp:42` is about line 42 of the `.fahr` file, and `make proofs` reports it so. Line 1 starts with
+   `out.fp:42` is about line 42 of the `.mfahr` file, and `make proofs` reports it so. Line 1 starts with
    `import slice, sliceRules;`.
 3. **A label whose value is a number** becomes `spec num W() { return 16; }`, on the label's line. A label whose name is not a
    name in the prover, such as `my-label`, is named on stderr instead.
@@ -78,7 +78,7 @@ theorem sum_to_correct(fn(num) -> value env, int n)
    loop with a loop inside it is refused, as not checked yet.
 6. **`make proofs`** runs `tools/proofs.py`: for each example with an item, `mfc --proofs`, then the prover in
    `build/proofs/NAME/`, with `HOLDIR` set and nanoFahr's prover at `PROVER`, by default `../nanoFahr/prover`. A failed proof
-   fails, at its `.fahr` line, with what is left to show. So does a theorem that rests on an oracle or an axiom.
+   fails, at its `.mfahr` line, with what is left to show. So does a theorem that rests on an oracle or an axiom.
 
 The theories a proof uses are in [`proof/`](../proof/README.md): `slice`, the meaning of the source, `runs env s env'`, and
 `sliceRules`:
@@ -105,7 +105,7 @@ needs `algebra` for `2 * (t + i + 1) == (i + 1) * (i + 2)`, and `arith` for the 
 The example runs `sum_to(10)` and `sum_to(0)` by evaluation. Its bound is the label `LIMIT`, a `num`, which the theorem uses as
 `to_int(LIMIT)`.
 
-`examples/count_low.fahr` counts how many of `0 .. n - 1` are below 500: a loop whose body has an `if`. Its checks go through the
+`examples/count_low.mfahr` counts how many of `0 .. n - 1` are below 500: a loop whose body has an `if`. Its checks go through the
 same way, the `if` split into its two cases, and `count_low_correct` proves it ends with a count from 0 to `n`.
 
 **What this proves, and what it does not.** A theorem about `sum_to_body` is about what the source means, in the slice's

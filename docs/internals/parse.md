@@ -707,7 +707,7 @@ Parses every file's tokens into one syntax tree.
 
 **Example**
 
-- lex_source("life.fahr", text, &tokens); Node *tree = parse_program(&tokens);
+- lex_source("life.mfahr", text, &tokens); Node *tree = parse_program(&tokens);
 
 ## `dump_list`
 

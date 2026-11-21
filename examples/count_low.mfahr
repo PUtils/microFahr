@@ -1,5 +1,5 @@
 // How many of 0 .. n - 1 are below 500: a loop whose body has an if, with its invariant checked where it is written.
-// mfc examples/count_low.fahr -o count_low, then ./count_low; echo $? prints 244, which is 500 modulo 256. make proofs checks it.
+// mfc examples/count_low.mfahr -o count_low, then ./count_low; echo $? prints 244, which is 500 modulo 256. make proofs checks it.
 i64 count_low(i64 in 0..1000 n) {
     i64 in 0..1000 i = 0;
     i64 c = 0;

@@ -276,8 +276,8 @@ void remember_source(const char *file, const char *text)
  *   Does not return. The process exits with status 1.
  *
  * Example
- *   mf_error("a.fahr", 4, 11, "this divisor is not proved to be non-zero|test it first", NULL) prints
- *   a.fahr:4:11: error: this divisor is not proved to be non-zero, then the line, a caret, the fix, and the page about division.
+ *   mf_error("a.mfahr", 4, 11, "this divisor is not proved to be non-zero|test it first", NULL) prints
+ *   a.mfahr:4:11: error: this divisor is not proved to be non-zero, then the line, a caret, the fix, and the page about division.
  */
 void mf_error(const char *file, int line, int col, const char *message, const char *detail)
 {
@@ -1090,7 +1090,7 @@ static void lex_label(Lexer *lx)
  *   lex_symbol, lex_label and skip_space.
  *
  * Example
- *   lex_source("a.fahr", "i64 x = 0..3;", &tokens) gives i64, x, =, 0, .., 3, ;, and T_EOF.
+ *   lex_source("a.mfahr", "i64 x = 0..3;", &tokens) gives i64, x, =, 0, .., 3, ;, and T_EOF.
  */
 void lex_source(const char *file, const char *src, TokenList *out)
 {

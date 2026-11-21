@@ -224,7 +224,7 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
  *   0 on success, 1 for a compile error, 2 for wrong arguments.
  *
  * Example
- *   mfc main.fahr ui.fahr -o game
+ *   mfc main.mfahr ui.mfahr -o game
  */
 int main(int argc, char **argv)
 {
@@ -280,7 +280,7 @@ int main(int argc, char **argv)
         usage = 1;
     }
     if (usage || path_count == 0 || (mode != NULL && (out_path != NULL || to_asm || to_nfb)) || (to_asm && to_nfb)) {
-        fprintf(stderr, "usage: mfc files.fahr [-o FILE] [-S | --nfb] [--heap BYTES]\n       mfc --check files.fahr\n       mfc --dump files.fahr\n       mfc --proofs FILE.fp file.fahr\n");
+        fprintf(stderr, "usage: mfc files.mfahr [-o FILE] [-S | --nfb] [--heap BYTES]\n       mfc --check files.mfahr\n       mfc --dump files.mfahr\n       mfc --proofs FILE.fp file.mfahr\n");
         return 2;
     }
     if (proofs_path != NULL && strcmp(proofs_path, paths[0]) == 0) {

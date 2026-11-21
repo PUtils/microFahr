@@ -1,5 +1,5 @@
 // The fire from rust_fire: https://github.com/vyavdoshenko/rust_fire
-// mfc examples/fire.fahr -o fire, then ./fire. Close the window to stop.
+// mfc examples/fire.mfahr -o fire, then ./fire. Close the window to stop.
 
 @WIDTH (320)
 @HEIGHT (200)

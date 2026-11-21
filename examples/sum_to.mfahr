@@ -1,5 +1,5 @@
 // Summing 1 to n, with a checked loop invariant, a proof that it ends and gives n * (n + 1) / 2, and an example checked by running it.
-// mfc examples/sum_to.fahr -o sum_to, then ./sum_to; echo $? prints 55. make proofs checks the proof.
+// mfc examples/sum_to.mfahr -o sum_to, then ./sum_to; echo $? prints 55. make proofs checks the proof.
 
 @LIMIT (1000000)
 

@@ -84,9 +84,9 @@ EXPECTED = {
 }
 
 NOTES = [
-    "x.fahr:2: note: the label my-label is not a name in the prover, so proofs cannot use it",
-    "x.fahr:28: note: early is not in the proofs' slice: it tests something other than <, > or ==",
-    "x.fahr:35: note: main is not in the proofs' slice: it declares something other than an i64 with a value",
+    "x.mfahr:2: note: the label my-label is not a name in the prover, so proofs cannot use it",
+    "x.mfahr:28: note: early is not in the proofs' slice: it tests something other than <, > or ==",
+    "x.mfahr:35: note: main is not in the proofs' slice: it declares something other than an i64 with a value",
 ]
 
 # A loop with clauses, and the same loop without them.
@@ -114,11 +114,11 @@ CLAUSE_LINE = ("spec bool count_while1_invariant(fn(num) -> value start, fn(num)
 
 REFUSED = [
     ("i64 main() {\n    i64 x = 0;\n    invariant x == 0\n    ret x;\n}\n",
-     "x.fahr:3:5: error: an invariant or decreases goes between a loop's condition and its body"),
+     "x.mfahr:3:5: error: an invariant or decreases goes between a loop's condition and its body"),
     ("theorem t(num a)\n    ensures a == a\n{\n    by simplify; }\ni64 main() { ret 0; }\n",
-     "x.fahr:1:1: error: this proof item has no line starting with } to end it"),
+     "x.mfahr:1:1: error: this proof item has no line starting with } to end it"),
     ("i64 main() { ret 0; }\nexample {\n    assert true;\n  }\n",
-     "x.fahr:2:1: error: this proof item has no line starting with } to end it"),
+     "x.mfahr:2:1: error: this proof item has no line starting with } to end it"),
 ]
 
 
@@ -133,25 +133,25 @@ def check(mfc, bad):
             with open(os.path.join(d, name), "w") as f:
                 f.write(text)
 
-        write("plain.fahr", PROGRAM)
-        write("x.fahr", PROGRAM + ITEMS)
+        write("plain.mfahr", PROGRAM)
+        write("x.mfahr", PROGRAM + ITEMS)
         # The items change nothing about the program.
         for name in ["plain", "x"]:
-            code, _, err = run([mfc, "--nfb", name + ".fahr", "-o", name + ".nfb"], d)
+            code, _, err = run([mfc, "--nfb", name + ".mfahr", "-o", name + ".nfb"], d)
             if code != 0:
-                bad.append(f"{mfc}: {name}.fahr does not compile: {err}")
+                bad.append(f"{mfc}: {name}.mfahr does not compile: {err}")
                 return
         if open(os.path.join(d, "plain.nfb"), "rb").read() != open(os.path.join(d, "x.nfb"), "rb").read():
             bad.append(f"{mfc}: a file with proof items compiles to different bytes than without them")
         # The proofs file, line for line.
-        code, _, err = run([mfc, "--proofs", "x.fp", "x.fahr"], d)
+        code, _, err = run([mfc, "--proofs", "x.fp", "x.mfahr"], d)
         if code != 0:
             bad.append(f"{mfc}: --proofs fails: {err}")
             return
         lines = open(os.path.join(d, "x.fp")).read().split("\n")
         source = (PROGRAM + ITEMS).split("\n")
         if len(lines) != len(source) + 1 and len(lines) != len(source):
-            bad.append(f"{mfc}: x.fp has {len(lines)} lines, and x.fahr {len(source)}")
+            bad.append(f"{mfc}: x.fp has {len(lines)} lines, and x.mfahr {len(source)}")
         first_item = len(PROGRAM.split("\n"))
         for n, text in enumerate(source, 1):
             got = lines[n - 1] if n - 1 < len(lines) else None
@@ -169,36 +169,36 @@ def check(mfc, bad):
         if err.count("note:") != len(NOTES):
             bad.append(f"{mfc}: --proofs gives other notes:\n{err}")
         # A program with a name inside a function, at the start of a line, that is an item word, is not an item.
-        write("inside.fahr", "i64 main() {\ni64 example = 3;\nexample = 4;\nret example;\n}\n")
-        code, _, err = run([mfc, "--proofs", "inside.fp", "inside.fahr"], d)
+        write("inside.mfahr", "i64 main() {\ni64 example = 3;\nexample = 4;\nret example;\n}\n")
+        code, _, err = run([mfc, "--proofs", "inside.fp", "inside.mfahr"], d)
         if code != 0 or "example = 4" in open(os.path.join(d, "inside.fp")).read():
             bad.append(f"{mfc}: a name inside a function was taken for an item: {err}")
         # Refused.
         for text, message in REFUSED:
-            write("x.fahr", text)
-            code, _, err = run([mfc, "--check", "x.fahr"], d)
+            write("x.mfahr", text)
+            code, _, err = run([mfc, "--check", "x.mfahr"], d)
             if code != 1 or message not in err:
                 bad.append(f"{mfc}: expected {message!r}, got status {code}:\n{err}")
         # Clauses change nothing about the program, and are written on the first clause's line.
-        write("claused.fahr", CLAUSED)
-        write("unclaused.fahr", UNCLAUSED)
+        write("claused.mfahr", CLAUSED)
+        write("unclaused.mfahr", UNCLAUSED)
         for name in ["claused", "unclaused"]:
-            code, _, err = run([mfc, "--nfb", name + ".fahr", "-o", name + ".nfb"], d)
+            code, _, err = run([mfc, "--nfb", name + ".mfahr", "-o", name + ".nfb"], d)
             if code != 0:
-                bad.append(f"{mfc}: {name}.fahr does not compile: {err}")
+                bad.append(f"{mfc}: {name}.mfahr does not compile: {err}")
                 return
         if open(os.path.join(d, "claused.nfb"), "rb").read() != open(os.path.join(d, "unclaused.nfb"), "rb").read():
             bad.append(f"{mfc}: a loop with invariant and decreases compiles to different bytes than without them")
-        code, _, err = run([mfc, "--proofs", "claused.fp", "claused.fahr"], d)
+        code, _, err = run([mfc, "--proofs", "claused.fp", "claused.mfahr"], d)
         lines = open(os.path.join(d, "claused.fp")).read().split("\n") if code == 0 else []
         if code != 0 or len(lines) < 5 or not lines[4].startswith(CLAUSE_LINE) or "count_while1_terminates" not in lines[4] \
                 or lines[5] != "" or lines[6] != "":
             bad.append(f"{mfc}: the clauses are not written as expected: {err}\n    " + "\n    ".join(l[:300] for l in lines[:8]))
-        write("twice.fahr", CLAUSED.replace("        decreases n - i {", "        decreases n - i\n        decreases n {"))
-        code, _, err = run([mfc, "--proofs", "twice.fp", "twice.fahr"], d)
+        write("twice.mfahr", CLAUSED.replace("        decreases n - i {", "        decreases n - i\n        decreases n {"))
+        code, _, err = run([mfc, "--proofs", "twice.fp", "twice.mfahr"], d)
         if code != 1 or "a loop has one decreases" not in err:
             bad.append(f"{mfc}: two decreases are not refused: {err}")
-        code, _, err = run([mfc, "--proofs", "x.fp", "plain.fahr", "x.fahr"], d)
+        code, _, err = run([mfc, "--proofs", "x.fp", "plain.mfahr", "x.mfahr"], d)
         if code != 2:
             bad.append(f"{mfc}: --proofs with two files should be refused as usage")
 

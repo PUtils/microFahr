@@ -90,4 +90,4 @@ Runs the compiler. Every file is named together, sharing one namespace and one s
 
 **Example**
 
-- mfc main.fahr ui.fahr -o game
+- mfc main.mfahr ui.mfahr -o game

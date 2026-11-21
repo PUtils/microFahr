@@ -59,7 +59,7 @@ def main():
                 bad.append(f"{page}.md links to {link}.md, which does not exist")
         for kind, code in re.findall(r"```(fahr(?:-refused)?)\n(.*?)```", text, re.S):
             examples += 1
-            with tempfile.NamedTemporaryFile("w", suffix=".fahr", delete=False, encoding="utf8") as f:
+            with tempfile.NamedTemporaryFile("w", suffix=".mfahr", delete=False, encoding="utf8") as f:
                 f.write(code)
             done = subprocess.run([mfc, "--check", f.name], capture_output=True, text=True, encoding="utf8", errors="replace")
             os.unlink(f.name)

@@ -100,7 +100,7 @@ test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun
 PROVER ?= $(NANOFAHR)/prover
 
 proofs: $(BUILD)/mfc
-	$(PYTHON) tools/proofs.py $(BUILD)/mfc $(PROVER) examples/*.fahr
+	$(PYTHON) tools/proofs.py $(BUILD)/mfc $(PROVER) examples/*.mfahr
 
 clean:
 	rm -rf $(BUILD)

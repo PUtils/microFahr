@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Checks the proofs in programs: for each .fahr file with a spec, theorem or example item, mfc --proofs writes them, with the
+"""Checks the proofs in programs: for each .mfahr file with a spec, theorem or example item, mfc --proofs writes them, with the
 program's labels and its functions inside the slice, to a .fp file, and nanoFahr's prover elaborates it, so that HOL4's kernel
-checks every theorem and evaluates every example. A failed proof fails, at its .fahr line. So does a theorem that rests on an
+checks every theorem and evaluates every example. A failed proof fails, at its .mfahr line. So does a theorem that rests on an
 oracle or an axiom.
 
-usage: proofs.py MFC PROVER_DIR FILE.fahr...
+usage: proofs.py MFC PROVER_DIR FILE.mfahr...
 HOLDIR is HOL4's directory. One Holmake job, as another HOL build may be running.
 """
 import os
@@ -88,7 +88,7 @@ def main():
         text = open(log).read() if os.path.exists(log) else out
         done = re.findall(r"^  (spec|theorem|example) +(.*)$", text, re.M)
         if code != 0:
-            # The prover's message names the .fp line, which is the .fahr line.
+            # The prover's message names the .fp line, which is the .mfahr line.
             m = re.search(r"^" + re.escape(fp) + r":(\d+): (.*?)\n(?:error in|Uncaught|\Z)", text, re.S | re.M)
             why = (shown(src) + ":" + m.group(1) + ": " + m.group(2).rstrip()) if m else text[-3000:]
             print(f"FAIL proofs: {why}")

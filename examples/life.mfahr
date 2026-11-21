@@ -1,5 +1,5 @@
 // Conway's Game of Life, on a small board, printing each generation.
-// mfc examples/life.fahr -o life, then ./life.
+// mfc examples/life.mfahr -o life, then ./life.
 
 @W (16)
 @H (8)

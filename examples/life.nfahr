@@ -1,4 +1,4 @@
-; life.fahr compiled by hand, the way a simple compiler would, to check the sketch against the machine.
+; life.mfahr compiled by hand, the way a simple compiler would, to check the sketch against the machine.
 ; Memory: the line buffer at 256, board a at 304, board b at 432. Everything is inlined here.
 .mem 1024
 .io 64

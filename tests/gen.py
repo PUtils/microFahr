@@ -360,8 +360,8 @@ i64 main() {
 def multi_file(mfc, tmp):
     """Files named together share one namespace and one set of labels, and nothing can start in one and finish in the next."""
     bad = []
-    a = os.path.join(tmp, "m_a.fahr")
-    b = os.path.join(tmp, "m_b.fahr")
+    a = os.path.join(tmp, "m_a.mfahr")
+    b = os.path.join(tmp, "m_b.mfahr")
     asm = os.path.join(tmp, "m.nfahr")
 
     def build(text_a, text_b):
@@ -397,7 +397,7 @@ def multi_file(mfc, tmp):
 def executables(mfc, tmp):
     """One command gives a program that runs by itself, with nanoFahr's own tools nowhere on the path."""
     bad = []
-    life = os.path.join(ROOT, "examples", "life.fahr")
+    life = os.path.join(ROOT, "examples", "life.mfahr")
     exe = os.path.join(tmp, "life")
     done = run([mfc, life, "-o", exe], text=True, errors="replace")
     if done.returncode != 0:
@@ -425,7 +425,7 @@ def executables(mfc, tmp):
     nfb = os.path.join(work, "x.nfb")
     if run([mfc, life, "--nfb", "-o", nfb]).returncode != 0 or run([os.path.join(NF, "nfrun"), "--allow", "1", nfb]).returncode != 5:
         bad.append("--nfb does not give a working file")
-    src = os.path.join(work, "t.fahr")
+    src = os.path.join(work, "t.mfahr")
 
     def build(text, out):
         with open(src, "w") as f:
@@ -457,7 +457,7 @@ def executables(mfc, tmp):
     if os.path.getsize(os.path.join(work, "a.out")) > 250000:
         bad.append("a text program carries the window runner")
     fire = os.path.join(work, "fire")
-    done = run([mfc, os.path.join(ROOT, "examples", "fire.fahr"), "-o", fire], text=True, errors="replace")
+    done = run([mfc, os.path.join(ROOT, "examples", "fire.mfahr"), "-o", fire], text=True, errors="replace")
     if done.returncode != 0:
         bad.append(f"the fire does not build: {done.stderr[:200]}")
     # The manual has to cover every option the compiler takes, and every capability it offers.
@@ -474,7 +474,7 @@ def executables(mfc, tmp):
         if name not in manual:
             bad.append(f"the manual does not mention {name}")
     # A file that is not there says so.
-    done = run([mfc, os.path.join(work, "no_such_file.fahr"), "-o", os.path.join(work, "none")], text=True, errors="replace")
+    done = run([mfc, os.path.join(work, "no_such_file.mfahr"), "-o", os.path.join(work, "none")], text=True, errors="replace")
     if done.returncode != 1 or "No such file" not in done.stderr:
         bad.append(f"a missing source file: exit {done.returncode}: {done.stderr[:200]}")
     # A compile error leaves nothing behind.
@@ -547,7 +547,7 @@ def run(cmd, **kw):
 
 
 def compile_and_run(mfc, src, tmp, allow=("--allow", "1"), extra=()):
-    fahr = os.path.join(tmp, "t.fahr")
+    fahr = os.path.join(tmp, "t.mfahr")
     asm = os.path.join(tmp, "t.nfahr")
     nfb = os.path.join(tmp, "t.nfb")
     with open(fahr, "w", encoding="utf8") as f:
@@ -574,7 +574,7 @@ def main():
     counts = {}
     with tempfile.TemporaryDirectory() as tmp:
         for mfc in sys.argv[1:]:
-            code, err, out = compile_and_run(mfc, open(os.path.join(ROOT, "examples", "life.fahr"), encoding="utf8").read(), tmp)
+            code, err, out = compile_and_run(mfc, open(os.path.join(ROOT, "examples", "life.mfahr"), encoding="utf8").read(), tmp)
             hand = os.path.join(tmp, "hand.nfb")
             run([os.path.join(NF, "nfas"), os.path.join(ROOT, "examples", "life.nfahr"), "-o", hand], check=True)
             want = run([os.path.join(NF, "nfrun"), "--allow", "1", hand])
@@ -605,7 +605,7 @@ def main():
             code, err, out = compile_and_run(mfc, chain, tmp)
             if code != 65:
                 bad.append(f"large frames inside each other: exit {code}, wanted 65: {err[:200]}")
-            fahr = os.path.join(tmp, "stack.fahr")
+            fahr = os.path.join(tmp, "stack.mfahr")
             with open(fahr, "w") as f:
                 f.write(chain)
             done = run([mfc, fahr, "-S", "-o", os.path.join(tmp, "stack.nfahr")], text=True)
@@ -630,7 +630,7 @@ def main():
                     if code is None:
                         bad.append(f"{os.path.basename(page)}: {err}")
             counts["examples"] = examples
-            fahr = os.path.join(ROOT, "examples", "fire.fahr")
+            fahr = os.path.join(ROOT, "examples", "fire.mfahr")
             asm = os.path.join(tmp, "fire.nfahr")
             done = run([mfc, fahr, "-S", "-o", asm], text=True)
             if done.returncode != 0 or run([os.path.join(NF, "nfas"), asm, "-o", asm + ".nfb"]).returncode != 0:

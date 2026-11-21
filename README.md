@@ -4,11 +4,11 @@ The first thin slice of Fahr: a small language that compiles to [nanoFahr](https
 It compiles real programs, and it is tested, not yet proved. See [the design](docs/design.md).
 
 ```bash
-mfc examples/life.fahr -o life
+mfc examples/life.mfahr -o life
 ./life
 ```
 
-`life` is an ordinary executable: your program, plus nanoFahr's machine to keep it in its sandbox. It needs nothing else to run. `examples/fire.fahr` builds the same way and opens a window.
+`life` is an ordinary executable: your program, plus nanoFahr's machine to keep it in its sandbox. It needs nothing else to run. `examples/fire.mfahr` builds the same way and opens a window.
 
 ## Building
 
@@ -22,9 +22,9 @@ Otherwise pass `CAKE=path`, the directory holding CakeML's `cake` (the `v3479` r
 make test
 ```
 
-**Proofs in programs:** a `.fahr` file can hold `spec`, `theorem` and `example` items next to its code, checked by HOL4's kernel through
+**Proofs in programs:** a `.mfahr` file can hold `spec`, `theorem` and `example` items next to its code, checked by HOL4's kernel through
 nanoFahr's prover. `make proofs HOLDIR=path` checks those in `examples/`, with the prover at `PROVER=path`, by default `../nanoFahr/prover`.
-`examples/sum_to.fahr` proves what a loop computes. See [docs/prover.md](docs/prover.md).
+`examples/sum_to.mfahr` proves what a loop computes. See [docs/prover.md](docs/prover.md).
 
 **Documentation:**
 - [The language reference](docs/reference/README.md): a page for every keyword, type, operator and host call.
