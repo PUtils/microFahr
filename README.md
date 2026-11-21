@@ -1,4 +1,4 @@
-# MicroFahr
+<h1><img src="docs/logo/microfahr.svg" alt="microFahr" height="64"></h1>
 
 The first thin slice of Fahr: a small language that compiles to [nanoFahr](https://github.com/PUtils/nanoFahr).
 It compiles real programs, and it is tested, not yet proved. See [the design](docs/design.md).
