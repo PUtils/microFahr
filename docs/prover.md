@@ -105,6 +105,9 @@ theorem sum_to_correct(fn(num) -> value env, int n)
 6. **`make proofs`** runs `tools/proofs.py`: for each example with an item, `mfc --proofs`, then the prover in
    `build/proofs/NAME/`, with `HOLDIR` set and nanoFahr's prover at `PROVER`, by default `../nanoFahr/prover`. A failed proof
    fails, at its `.mfahr` line, with what is left to show. So does a theorem that rests on an oracle or an axiom.
+   Each file is also written as a page to read, `build/proofs/NAME/NAME.html`: the program, line for line, with each line
+   `mfc --proofs` wrote for folded under it, the checks of a loop's clauses included; each theorem with what it rests on and the
+   definitions its statement uses; and each proof folded, opening to the goal before each step.
 
 The theories a proof uses are in [`proof/`](../proof/README.md): `slice`, the meaning of the source, `runs env s env'`, and
 `sliceRules`:

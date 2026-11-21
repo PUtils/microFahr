@@ -2,7 +2,7 @@
 """Checks the proofs in programs: for each .mfahr file with a spec, theorem or example item, mfc --proofs writes them, with the
 program's labels and its functions inside the slice, to a .fp file, and nanoFahr's prover elaborates it, so that HOL4's kernel
 checks every theorem and evaluates every example. A failed proof fails, at its .mfahr line. So does a theorem that rests on an
-oracle or an axiom.
+oracle or an axiom. Each file's proofs are also written as a page to read, build/proofs/NAME/NAME.html.
 
 usage: proofs.py MFC PROVER_DIR FILE.mfahr...
 HOLDIR is HOL4's directory. One Holmake job, as another HOL build may be running.
@@ -20,9 +20,12 @@ Theory {thy}
 Ancestors
   slice sliceRules
 Libs
-  fpElab
+  fpElab fpRender
 
 val results = fpElab.load_file "{fp}" handle Fail msg => (print msg; raise Fail "a proof did not go through")
+
+(* The program with its proofs as a page to read: each theorem with what it rests on, its proof folded, and the goal of each step. *)
+val _ = fpRender.write_program "{fp}" "{program}" results "{page}"
 
 (* No theorem may rest on an oracle or an axiom. *)
 val _ = List.app (fn fpElab.Proved (n, th) =>
@@ -82,7 +85,7 @@ def main():
         with open(os.path.join(out_dir, "Holmakefile"), "w") as f:
             f.write(f"INCLUDES = {prover} {proof}\n\n{thy}Theory.sml: {fp}\n")
         with open(os.path.join(out_dir, thy + "Script.sml"), "w") as f:
-            f.write(SCRIPT.format(fp=fp, src=shown(src), thy=thy))
+            f.write(SCRIPT.format(fp=fp, src=shown(src), thy=thy, page=name + ".html", program=os.path.abspath(src)))
         code, out = run([holmake, "-j1", "--no_prereqs", thy + "Theory"], cwd=out_dir)
         log = os.path.join(out_dir, ".hol", "logs", thy + "Theory")
         text = open(log).read() if os.path.exists(log) else out
@@ -100,7 +103,8 @@ def main():
         def count(n, what):
             return f"{n} {what}" + ("" if n == 1 else "s")
         print(f"PASS proofs: {shown(src)}: {count(len(theorems), 'theorem')} proved by HOL4's kernel "
-              f"({', '.join(theorems)}), {count(len(examples), 'example')} evaluated, no oracle or axiom")
+              f"({', '.join(theorems)}), {count(len(examples), 'example')} evaluated, no oracle or axiom; "
+              f"read them at {shown(os.path.join(out_dir, name + '.html'))}")
         if notes:
             print("  " + notes.replace("\n", "\n  "))
     if failed:
