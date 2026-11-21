@@ -9,4 +9,4 @@ Generated from the documentation blocks in `src/`, by `tools/gen_internals.py`. 
 - [`src/lex.c`](lex.md): 24 functions
 - [`src/main.c`](main.md): 4 functions
 - [`src/parse.c`](parse.md): 34 functions
-- [`src/proofs.c`](proofs.md): 27 functions
+- [`src/proofs.c`](proofs.md): 30 functions

@@ -371,10 +371,70 @@ Gives a clause's names their values: for each local in scope that the clause use
 
 - None.
 
+## `run_rules`
+
+```c
+static void run_rules(Buf *out, const char *body, const char *if_rule);
+```
+
+Appends the slice's rule for each kind of statement a loop's body has, each after a comma.
+
+
+**Parameters**
+
+- out     - receives , runs_seq, runs_assign and the rest
+- body    - the body as the slice's stmt
+- if_rule - the rule for an If: runs_if, or runs_if_cond to split on its condition
+
+
+**Return value**
+
+- None.
+
+## `value_facts`
+
+```c
+static void value_facts(Buf *out, const char *body);
+```
+
+Appends the facts about the values a loop's body leaves, each after a comma: update where it assigns, and arith with what it rests on, fit
+and undefined_word, where it computes.
+
+
+**Parameters**
+
+- out  - receives , update, arith, fit, undefined_word, or less
+- body - the body as the slice's stmt
+
+
+**Return value**
+
+- None.
+
+## `labels_used`
+
+```c
+static void labels_used(Buf *out, const char *invariant, const char *measure);
+```
+
+Appends each label an invariant or a measure uses, after a comma. A loop's test and body hold no label: the slice has locals and numbers.
+
+
+**Parameters**
+
+- out       - receives , LIMIT, or nothing
+- invariant - the invariant's clauses
+- measure   - the decreases expression, or ""
+
+
+**Return value**
+
+- None.
+
 ## `loop_checks`
 
 ```c
-static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, int number);
+static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, const char *body_text, int number);
 ```
 
 Writes what a loop's invariant and decreases clauses mean, and their checks, for the line of its first clause. f_whileN_invariant(start, e) is
@@ -390,8 +450,9 @@ f_whileN_terminates, the loop ends. A proof about the function uses the last two
 - s      - the translation, with the locals in scope at the loop
 - loop   - the N_WHILE or N_FOR
 - body   - its block
-- update - a for loop's update, or NULL
-- number - the loop's number in its function
+- update    - a for loop's update, or NULL
+- body_text - the body as the slice's stmt, as f_whileN_body returns it
+- number    - the loop's number in its function
 
 
 **Return value**

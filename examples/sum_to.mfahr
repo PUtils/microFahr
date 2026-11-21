@@ -42,11 +42,11 @@ theorem sum_to_correct(fn(num) -> value env, int n)
 {
     // Before the loop: total and i are 0, so the invariant holds, and the loop ends.
     let start = update(2, Num(0), update(1, Num(0), env));
-    sum_to_while1_terminates(start) by arith(sum_to_while1_invariant, update, LIMIT);
+    sum_to_while1_terminates(start) by arith(sum_to_while1_invariant, update);
     // Where it ends, i is not below n, and at most n, so it is n.
     have exists int i, int total where e'(2) == Num(i) and e'(1) == Num(total)
             and i <= n and not (i < n) and 2 * total == i * (i + 1)
         by arith(sum_to_while1_invariant, sum_to_while1_test, test, eval, update);
     have i == n by arith;
-    by with e', with total, simplify(sum_to_body, sum_to_result, runs_seq, runs_assign, update, eval);
+    by with e', with total, simplify(sum_to_body, sum_to_result, runs_seq, runs_assign, eval);
 }

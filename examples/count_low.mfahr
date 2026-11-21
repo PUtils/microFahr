@@ -35,6 +35,6 @@ theorem count_low_correct(fn(num) -> value env, int n)
     let start = update(2, Num(0), update(1, Num(0), env));
     count_low_while1_terminates(start) by arith(count_low_while1_invariant, update);
     have exists int c where e'(2) == Num(c) and 0 <= c and c <= n
-        by arith(count_low_while1_invariant, count_low_while1_test, test, eval, update);
-    by with e', with c, simplify(count_low_body, count_low_result, runs_seq, runs_assign, update, eval);
+        by arith(count_low_while1_invariant, update);
+    by with e', with c, simplify(count_low_body, count_low_result, runs_seq, runs_assign, eval);
 }

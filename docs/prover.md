@@ -72,7 +72,11 @@ theorem sum_to_correct(fn(num) -> value env, int n)
      with a measure, `f_while1_terminates`, the loop ends.
 
    **Nobody writes these proofs:** the prover's methods prove them, `strip`, `arith` with the loop's definitions, the labels and
-   the slice's rules, `split_ifs` on the body's `if`s where a turn has to be shown to end, then `algebra`. So the invariant is checked where it is written: one that is false, or too weak to show itself kept,
+   the slice's rules, `split_ifs` on the body's `if`s where a turn has to be shown to end, then `algebra`. The prover refuses a
+   fact a step closes without, so each `by` names only what its loop needs: the rules of the statements its body has (`runs_if`
+   only with an `if`, `runs_skip` only with a `Skip`), `update` where it assigns, `arith`, `fit` and `undefined_word` where it
+   computes, and the labels the clauses use; `_bounded` takes only the measure's labels. With an `if`, the rules come before
+   `split_ifs` and `update` and the arithmetic after. So the invariant is checked where it is written: one that is false, or too weak to show itself kept,
    is refused at the line of the loop's first clause, with what was left to show. A proof about the function uses `_result` or
    `_terminates`, and shows the invariant where the loop starts. A clause on no loop is a compile error in every build; one on a
    loop with a loop inside it is refused, as not checked yet.

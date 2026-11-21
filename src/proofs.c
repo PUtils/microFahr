@@ -758,9 +758,98 @@ static void bind_locals(const Slice *s, const char *text, Buf *names, Buf *facts
     }
 }
 
+/* run_rules
+ *
+ *   static void run_rules(Buf *out, const char *body, const char *if_rule);
+ *
+ * Appends the slice's rule for each kind of statement a loop's body has, each after a comma.
+ *
+ * Parameters
+ *   out     - receives , runs_seq, runs_assign and the rest
+ *   body    - the body as the slice's stmt
+ *   if_rule - the rule for an If: runs_if, or runs_if_cond to split on its condition
+ *
+ * Return value
+ *   None.
+ */
+static void run_rules(Buf *out, const char *body, const char *if_rule)
+{
+    if (strstr(body, "Seq(") != NULL) {
+        buf_add(out, ", runs_seq");
+    }
+    if (strstr(body, "Assign(") != NULL) {
+        buf_add(out, ", runs_assign");
+    }
+    if (strstr(body, "If(") != NULL) {
+        buf_printf(out, ", %s", if_rule);
+    }
+    if (strstr(body, "Skip") != NULL) {
+        buf_add(out, ", runs_skip");
+    }
+}
+
+/* value_facts
+ *
+ *   static void value_facts(Buf *out, const char *body);
+ *
+ * Appends the facts about the values a loop's body leaves, each after a comma: update where it assigns, and arith with what it rests on, fit
+ * and undefined_word, where it computes.
+ *
+ * Parameters
+ *   out  - receives , update, arith, fit, undefined_word, or less
+ *   body - the body as the slice's stmt
+ *
+ * Return value
+ *   None.
+ */
+static void value_facts(Buf *out, const char *body)
+{
+    if (strstr(body, "Assign(") != NULL) {
+        buf_add(out, ", update");
+    }
+    if (strstr(body, "Bin(") != NULL) {
+        buf_add(out, ", arith, fit, undefined_word");
+    }
+}
+
+/* labels_used
+ *
+ *   static void labels_used(Buf *out, const char *invariant, const char *measure);
+ *
+ * Appends each label an invariant or a measure uses, after a comma. A loop's test and body hold no label: the slice has locals and numbers.
+ *
+ * Parameters
+ *   out       - receives , LIMIT, or nothing
+ *   invariant - the invariant's clauses
+ *   measure   - the decreases expression, or ""
+ *
+ * Return value
+ *   None.
+ */
+static void labels_used(Buf *out, const char *invariant, const char *measure)
+{
+    const char *p = label_facts.p != NULL ? label_facts.p : "";
+    while (*p != 0) {
+        char name[256];
+        size_t n = 0;
+        while (*p == ',' || *p == ' ') {
+            p = p + 1;
+        }
+        while (*p != 0 && *p != ',' && n + 1 < sizeof name) {
+            name[n] = *p;
+            n = n + 1;
+            p = p + 1;
+        }
+        name[n] = 0;
+        if (n > 0 && (mentions(invariant, name) || mentions(measure, name))) {
+            buf_printf(out, ", %s", name);
+        }
+    }
+}
+
 /* loop_checks
  *
- *   static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, int number);
+ *   static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, const char *body_text, int number);
  *
  * Writes what a loop's invariant and decreases clauses mean, and their checks, for the line of its first clause. f_whileN_invariant(start, e) is
  * the invariants, of the locals' values in e, and each local in scope that the loop never assigns still as it was in start, where the loop
@@ -773,8 +862,9 @@ static void bind_locals(const Slice *s, const char *text, Buf *names, Buf *facts
  *   s      - the translation, with the locals in scope at the loop
  *   loop   - the N_WHILE or N_FOR
  *   body   - its block
- *   update - a for loop's update, or NULL
- *   number - the loop's number in its function
+ *   update    - a for loop's update, or NULL
+ *   body_text - the body as the slice's stmt, as f_whileN_body returns it
+ *   number    - the loop's number in its function
  *
  * Return value
  *   None.
@@ -782,7 +872,7 @@ static void bind_locals(const Slice *s, const char *text, Buf *names, Buf *facts
  * Errors
  *   A compile error for two decreases clauses, and for clauses on a loop with a loop inside, which are not checked yet.
  */
-static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, int number)
+static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, const char *body_text, int number)
 {
     Buf inv = {NULL, 0, 0};
     Buf names = {NULL, 0, 0};
@@ -791,8 +881,9 @@ static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node
     Buf b2 = {NULL, 0, 0};
     const Clause *measure = NULL;
     const Clause *first = NULL;
+    Buf rules = {NULL, 0, 0};
+    Buf labels = {NULL, 0, 0};
     const char *f = s->func;
-    const char *lemmas;
     int i;
     for (i = 0; i < clause_count; i = i + 1) {
         Clause *c = &clauses[i];
@@ -823,6 +914,9 @@ static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node
     buf_add(&names, "");
     buf_add(&facts, "");
     buf_add(&out, "");
+    buf_add(&rules, "");
+    buf_add(&labels, "");
+    buf_add(&b2, "");
     if (inv.len == 0) {
         buf_add(&inv, "true");
     }
@@ -864,15 +958,18 @@ static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node
         buf_add(&out, "; } ");
     }
     /* The checks. Each is proved by the prover's methods alone, so an invariant that does not hold, or is not strong enough to
-       show itself kept, is refused at its line, with what is left to show. */
-    buf_add(&b2, "test, eval, runs_seq, runs_assign, runs_if, runs_skip, update, arith, fit, undefined_word");
-    buf_add(&b2, label_facts.p != NULL ? label_facts.p : "");
-    lemmas = b2.p;
+       show itself kept, is refused at its line, with what is left to show. The prover refuses a fact a step closes without, so each
+       by names only the facts its loop needs: the rules of the statements its body has, the arithmetic's only if it computes, and
+       the labels the clauses use, which a turn of the body needs where the invariant bounds what it computes by one. */
+    labels_used(&labels, inv.p, measure != NULL ? measure->text : "");
+    run_rules(&rules, body_text, "runs_if");
+    value_facts(&rules, body_text);
     buf_printf(&out, "theorem %s_while%d_keeps(fn(num) -> value start, fn(num) -> value e, fn(num) -> value e') "
                      "requires %s_while%d_invariant(start, e) and test(e, %s_while%d_test) == Some(true) ", f, number, f, number, f, number);
     buf_printf(&out, "requires runs(e, %s_while%d_body, e') ensures %s_while%d_invariant(start, e') ", f, number, f, number);
-    buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_test, %s_while%d_body, ", f, number, f, number, f, number);
-    buf_add(&out, lemmas);
+    buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_test, %s_while%d_body, test, eval", f, number, f, number, f, number);
+    buf_add(&out, rules.p);
+    buf_add(&out, labels.p);
     buf_add(&out, "), algebra; } ");
     buf_printf(&out, "theorem %s_while%d_result(fn(num) -> value start, fn(num) -> value e') "
                      "requires %s_while%d_invariant(start, start) ", f, number, f, number);
@@ -887,26 +984,40 @@ static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node
         buf_printf(&out, "ensures 0 <= %s_while%d_measure(e) and (exists bool v where test(e, %s_while%d_test) == Some(v)) ", f, number, f, number);
         buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_measure, %s_while%d_test, test, eval", f, number, f, number, f,
                    number);
-        buf_add(&out, label_facts.p != NULL ? label_facts.p : "");
+        /* The measure's labels only: one the invariant uses is carried as it is, and 0 <= measure follows from the invariant's bounds. */
+        labels_used(&b2, "", measure->text);
+        buf_add(&out, b2.p);
+        free(b2.p);
+        b2.p = NULL;
+        b2.len = 0;
+        b2.cap = 0;
+        buf_add(&b2, "");
         buf_add(&out, "); } ");
         buf_printf(&out, "theorem %s_while%d_turn_ends(fn(num) -> value start, fn(num) -> value e) "
                          "requires %s_while%d_invariant(start, e) and test(e, %s_while%d_test) == Some(true) ", f, number, f, number, f, number);
         buf_printf(&out, "ensures exists fn(num) -> value e' where runs(e, %s_while%d_body, e') and %s_while%d_invariant(start, e') ", f, number,
                    f, number);
         buf_printf(&out, "and %s_while%d_measure(e') < %s_while%d_measure(e) ", f, number, f, number);
-        /* The body's ifs: runs_if_cond turns each into a condition, split_ifs splits on it, and arith goes on in each case. */
-        free(b2.p);
-        b2.p = NULL;
-        b2.len = 0;
-        b2.cap = 0;
-        buf_printf(&b2, "%s_while%d_invariant, %s_while%d_measure, %s_while%d_test, %s_while%d_body, ", f, number, f, number, f, number, f,
-                   number);
-        buf_add(&b2, "test, eval, runs_seq, runs_assign, runs_if_cond, runs_skip, update, arith, fit, undefined_word");
-        buf_add(&b2, label_facts.p != NULL ? label_facts.p : "");
-        buf_add(&out, "{ by strip, arith(");
-        buf_add(&out, b2.p);
-        buf_add(&out, "), split_ifs, arith(");
-        buf_add(&out, b2.p);
+        /* The body's ifs: runs_if_cond turns each into a condition, with the run's other rules, and split_ifs splits on it; then update
+           and the arithmetic finish each case. Without an if, one arith does all of it. */
+        free(rules.p);
+        rules.p = NULL;
+        rules.len = 0;
+        rules.cap = 0;
+        buf_add(&rules, "");
+        run_rules(&rules, body_text, "runs_if_cond");
+        buf_printf(&out, "{ by strip, arith(%s_while%d_invariant, %s_while%d_measure, %s_while%d_test, %s_while%d_body, test, eval", f, number,
+                   f, number, f, number, f, number);
+        buf_add(&out, rules.p);
+        value_facts(&b2, body_text);
+        if (strstr(body_text, "If(") != NULL && b2.len > 0) {
+            buf_add(&out, labels.p);
+            buf_add(&out, "), split_ifs, arith(");
+            buf_add(&out, b2.p + 2);
+        } else {
+            buf_add(&out, b2.p);
+            buf_add(&out, labels.p);
+        }
         buf_add(&out, "), algebra; } ");
         buf_printf(&out, "theorem %s_while%d_terminates(fn(num) -> value start) requires %s_while%d_invariant(start, start) ", f, number, f,
                    number);
@@ -925,6 +1036,8 @@ static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node
     free(names.p);
     free(facts.p);
     free(b2.p);
+    free(rules.p);
+    free(labels.p);
 }
 
 /* slice_loop
@@ -964,7 +1077,7 @@ static int slice_loop(Slice *s, const Node *loop, const Node *cond, const Node *
         buf_add(&s->specs, block.p);
         buf_add(&s->specs, "; } ");
         buf_printf(out, "While(%s_while%d_test, %s_while%d_body)", s->func, number, s->func, number);
-        loop_checks(s, loop, body, update, number);
+        loop_checks(s, loop, body, update, block.p, number);
     }
     free(test.p);
     free(block.p);
