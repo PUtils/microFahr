@@ -1,6 +1,6 @@
 (* The first slice of a proved MicroFahr compiler: a trial of HOL4 and CakeML.
 
-   A tiny part of the language, with signed 64-bit arithmetic, locals, if and while, its meaning, a compiler to a copy of nanoFahr's instructions, and a theorem
+   A tiny part of the language, with signed 64-bit arithmetic, locals, if and while, read-only arrays and calls, its meaning, a compiler to a copy of nanoFahr's instructions, and a theorem
    that the compiled code does what the source means. Not yet covered, and all of it needed for the real thing: machine fuel, byte encoding, locals in memory. *)
 Theory slice
 Ancestors
@@ -91,19 +91,22 @@ QED
 
 (* ---- What the source means, with no reference to the machine ---- *)
 
-Datatype: value = Num int | Undefined
+(* An array is its elements, in order: u8[H][W] is H rows, each an Arr of W numbers. A borrow is read-only, so an array is a value like
+   any other, held by a local and passed to a call. *)
+Datatype: value = Num int | Undefined | Arr (value list)
 End
 
 Datatype: op = Plus | Minus | Times
 End
 
-Datatype: exp = Const int | Var num | Bin op exp exp
+Datatype: exp = Const int | Var num | Bin op exp exp | Index exp exp
 End
 
 Datatype: cond = Less exp exp | Same exp exp
 End
 
-Datatype: stmt = Skip | Assign num exp | Seq stmt stmt | If cond stmt stmt | While cond stmt
+(* Call x b r args runs a function, whose statements are b and whose result is r, on the arguments' values, and puts the result in x. *)
+Datatype: stmt = Skip | Assign num exp | Seq stmt stmt | If cond stmt stmt | While cond stmt | Call num stmt exp (exp list)
 End
 
 (* A signed operation gives Undefined when the result does not fit, or an input already was it. The lowest value is reserved. *)
@@ -118,10 +121,18 @@ Definition arith_def:
   (arith _ _ _ = Undefined)
 End
 
+(* An element of an array. The checker proves every index in range, so a read outside an array is no program the checker passes: here it is
+   Undefined, as is an index into something that is not an array. *)
+Definition index_def:
+  (index (Arr vs) (Num i) = if 0 <= i /\ i < &LENGTH vs then EL (integer$Num i) vs else Undefined) /\
+  (index _ _ = Undefined)
+End
+
 Definition eval_def:
   (eval env (Const i) = Num i) /\
   (eval env (Var x) = env x) /\
-  (eval env (Bin f a b) = arith f (eval env a) (eval env b))
+  (eval env (Bin f a b) = arith f (eval env a) (eval env b)) /\
+  (eval env (Index a i) = index (eval env a) (eval env i))
 End
 
 (* A comparison of something not proved is no program at all: the checker refuses it, so it has no meaning here. *)
@@ -132,6 +143,11 @@ Definition test_def:
      case (eval env a, eval env b) of (Num x, Num y) => SOME (x = y) | _ => NONE)
 End
 
+(* A function called: its parameters are its first locals, every other local starts Undefined. *)
+Definition args_env_def:
+  args_env (args : value list) = \i. if i < LENGTH args then EL i args else Undefined
+End
+
 Inductive runs:
   (!env. runs env Skip env) /\
   (!env x e. runs env (Assign x e) ((x =+ eval env e) env)) /\
@@ -139,10 +155,11 @@ Inductive runs:
   (!env c a b e. test env c = SOME T /\ runs env a e ==> runs env (If c a b) e) /\
   (!env c a b e. test env c = SOME F /\ runs env b e ==> runs env (If c a b) e) /\
   (!env c b. test env c = SOME F ==> runs env (While c b) env) /\
-  (!env c b e1 e2. test env c = SOME T /\ runs env b e1 /\ runs e1 (While c b) e2 ==> runs env (While c b) e2)
+  (!env c b e1 e2. test env c = SOME T /\ runs env b e1 /\ runs e1 (While c b) e2 ==> runs env (While c b) e2) /\
+  (!env x b r args e. runs (args_env (MAP (eval env) args)) b e ==> runs env (Call x b r args) ((x =+ eval e r) env))
 End
 
-(* ---- The compiler. Locals in r1 to r5, temporaries from r6, conditions into r6 ---- *)
+(* ---- The compiler. Locals in r1 to r5, temporaries from r6, conditions into r6. It compiles no array read and no call ---- *)
 
 Definition small_def:
   small (i:int) <=> - 2147483648 <= i /\ i < 2147483648
@@ -158,7 +175,8 @@ Definition comp_exp_def:
   (comp_exp d (Bin f a b) =
      case (comp_exp d a, comp_exp (d + 1) b) of
        (SOME ca, SOME cb) => SOME (ca ++ cb ++ [Alu (alu_of f) (6 + d) (6 + d) (7 + d)])
-     | _ => NONE)
+     | _ => NONE) /\
+  (comp_exp d (Index a i) = NONE)
 End
 
 Definition comp_cond_def:
@@ -203,19 +221,23 @@ Definition comp_def:
        case comp at_b b of
          NONE => NONE
        | SOME cb =>
-         SOME (cc ++ [Bnz 6 at_b; Jmp (at_b + LENGTH cb + 1)] ++ cb ++ [Jmp pc]))
+         SOME (cc ++ [Bnz 6 at_b; Jmp (at_b + LENGTH cb + 1)] ++ cb ++ [Jmp pc])) /\
+  (comp pc (Call x b r args) = NONE)
 End
 
 (* ---- Arithmetic: the machine's words against the source's numbers ---- *)
 
+(* An array is never in a register: the compiler compiles no read of one. *)
 Definition rep_def:
   (rep (Num i) = wrap i) /\
-  (rep Undefined = undefined_word)
+  (rep Undefined = undefined_word) /\
+  (rep (Arr _) = undefined_word)
 End
 
 Definition value_ok_def:
   (value_ok (Num i) <=> - undefined_word < i /\ i < undefined_word) /\
-  (value_ok Undefined <=> T)
+  (value_ok Undefined <=> T) /\
+  (value_ok (Arr _) <=> T)
 End
 
 Theorem word_mod_ne[local]:
@@ -403,7 +425,7 @@ Proof
       qspecl_then [`P`, `s`, `6 + d`, `s.regs (n + 1)`, `Mov (6 + d) (n + 1)`] mp_tac reach_set >>
       simp[exec_def] >> strip_tac >> first_x_assum (irule_at Any) >>
       gvs[set_reg_def, rel_def, env_ok_def, wrap_rep])
-  >> rpt strip_tac >> rename [`Bin f a b`]
+  >- (rpt strip_tac >> rename [`Bin f a b`]
   >> gvs[comp_exp_def, eval_def, AllCaseEqs()] >> split_code >> fs[]
   >> qpat_x_assum `!d c P s env. comp_exp d a = _ /\ _ ==> _` (qspecl_then [`d`, `ca`, `P`, `s`, `env`] mp_tac)
   >> simp[] >> disch_then (qx_choose_then `s1` strip_assume_tac)
@@ -418,7 +440,8 @@ Proof
   >- simp[]
   >- (`s2.regs (d + 6) = rep (eval env a)` by simp[] >> simp[set_reg_def, alu_arith])
   >- simp[value_ok_arith]
-  >> rw[set_reg_def]
+  >> rw[set_reg_def])
+  >> rw[comp_exp_def]
 QED
 
 (* ---- Conditions ---- *)
@@ -572,7 +595,7 @@ Proof
       >- (irule reach_trans >> qexists `s1` >> simp[] >> irule reach_trans >> qexists `s2` >> simp[])
       >> irule rel_regs >> qexists `s2` >> simp[] >> irule rel_regs >> qexists `s1` >> simp[])
   (* While, another turn *)
-  >> rw[] >> rename [`comp _ (While c b) = _`]
+  >- (rw[] >> rename [`comp _ (While c b) = _`]
   >> qpat_assum `comp _ (While _ _) = _` (fn th => strip_assume_tac (SIMP_RULE (srw_ss()) [Once comp_def, AllCaseEqs(), LET_THM] th))
   >> qpat_assum `code_at _ _ code` (fn th =>
        qpat_assum `_ = code` (fn eq => assume_tac (PURE_REWRITE_RULE [GSYM eq] th)))
@@ -590,7 +613,9 @@ Proof
   >> `rel env' s4` by (irule rel_regs >> qexists `s3` >> simp[])
   >> qpat_x_assum `!code P s. comp s.pc (While c b) = _ /\ _ ==> _` (qspecl_then [`code`, `P`, `s4`] mp_tac)
   >> simp[] >> disch_then (qx_choose_then `s5` strip_assume_tac)
-  >> qexists `s5` >> simp[] >> irule reach_trans >> qexists `s1` >> simp[] >> irule reach_trans >> qexists `s2` >> simp[] >> irule reach_trans >> qexists `s3` >> simp[] >> irule reach_trans >> qexists `s4` >> simp[]
+  >> qexists `s5` >> simp[] >> irule reach_trans >> qexists `s1` >> simp[] >> irule reach_trans >> qexists `s2` >> simp[] >> irule reach_trans >> qexists `s3` >> simp[] >> irule reach_trans >> qexists `s4` >> simp[])
+  (* Call: not compiled *)
+  >> rw[comp_def]
 QED
 
 (* The theorem of the slice. A whole program, placed at the start of the machine's code, starting with its locals where the source says they are, finishes at

@@ -1,7 +1,8 @@
 # Proofs in mfc
 
-**Status: built, 2026-11-20.** `mfc --proofs` and `make proofs` work, loop invariants and measures written in the code are
-checked, and `examples/sum_to.mfahr` is proved: it ends, and returns what it should. The first form of
+**Status: built, 2026-11-20; arrays, calls and nested loops, 2026-11-21.** `mfc --proofs` and `make proofs` work, loop invariants
+and measures written in the code are checked, `examples/sum_to.mfahr` is proved: it ends, and returns what it should, and so is Life's
+`count`, in `examples/life.mfahr`, which reads a `u8[H][W]` board in two nested loops. The first form of
 the proposal of 2026-11-19, with the choices made then: the slice's semantics as it is, a `.fp` file for nanoFahr's prover, and
 labels with a number as specs.
 
@@ -55,11 +56,21 @@ theorem sum_to_correct(fn(num) -> value env, int n)
 4. **A function inside the slice is written as data,** on the line of its name: `spec stmt f_body()` is its statements as the
    slice's syntax tree, `spec exp f_result()` what it returns, and each loop's test and body are specs of their own,
    `f_while1_test` and `f_while1_body`, so a proof can name them. The parameters are locals 0, 1, ... in order, and each
-   declaration takes the next number. A function is in the slice if it returns `i64`, takes `i64` by value, ends with one `ret`
-   of a value, and uses only declarations of `i64` with a value, assignments to locals, `++`, `--`, `if`, `while`, `for` and
-   blocks, with `+ - *` of numbers and locals, and `<`, `>` and `==`. A range type, as in `i64 in 0..1000000 n`, is allowed: the
-   checker proves it wherever it is written, so it changes nothing about what the body does. A parameter's range is what a
-   theorem about the function takes as a requires. Each function left out is named on stderr, with why.
+   declaration takes the next number. A function is in the slice if it returns `i64`, takes `i64` by value or `read` arrays of
+   `u8`, ends with one `ret` of a value, and uses only declarations of `i64` with a value, assignments to locals, `++`, `--`,
+   `if`, `while`, `for` and blocks, with `+ - *` of numbers, locals and array elements, and `<`, `>` and `==`; in an `if`, also
+   `!=`, `<=` and `>=`, written as the opposite `==` or `<` with the branches swapped. A range type, as in `i64 in 0..1000000 n`,
+   is allowed: the checker proves it wherever it is written, so it changes nothing about what the body does. A parameter's range
+   is what a theorem about the function takes as a requires. Each function left out is named on stderr, with why.
+   - **An array is a value of its own,** held by its local like a number: `Arr` of its elements, so a `u8[H][W]` is an `Arr` of
+     `H` rows, each an `Arr` of `W` numbers. `board[y][x]` is `Index(Index(Var(0), Var(2)), Var(3))`, and `as i64` of an element
+     changes nothing. A borrow is read-only, so nothing can change an array, and an array passed to a call is its value: no
+     separate argument for memory, and `runs`, `eval` and every theorem about them keep their shape. A read outside an array, or
+     of something that is not one, is `Undefined`. The checker proves every index in range, so no program it passes makes one.
+   - **A call** is a statement: `i64 v = g(a, b);` or `v = g(a, b);` is `Call(slot, g_body, g_result, [a, b])`, which runs `g`'s
+     body on the arguments' values, every other local of `g` `Undefined`, and puts its result in `v`. `g` has to be in the slice
+     and come before the caller in the file, so its specs are there to name; an argument is an expression, an array or a row of
+     one. A call inside a larger expression, as in `g(a) + 1`, is left out: write it into a local first.
 5. **A loop's `invariant` and `decreases` clauses** go between its condition and its body, each starting its own line, and are
    taken out of the program as items are; a clause goes on over lines indented further than its word, and a `{` that ends its
    line is the body's. They are written in the prover's syntax, with the loop's locals by name, as `int`s. On the line of the
@@ -72,14 +83,25 @@ theorem sum_to_correct(fn(num) -> value env, int n)
      with a measure, `f_while1_terminates`, the loop ends.
 
    **Nobody writes these proofs:** the prover's methods prove them, `strip`, `arith` with the loop's definitions, the labels and
-   the slice's rules, `split_ifs` on the body's `if`s where a turn has to be shown to end, then `algebra`. The prover refuses a
-   fact a step closes without, so each `by` names only what its loop needs: the rules of the statements its body has (`runs_if`
-   only with an `if`, `runs_skip` only with a `Skip`), `update` where it assigns, `arith`, `fit` and `undefined_word` where it
-   computes, and the labels the clauses use; `_bounded` takes only the measure's labels. With an `if`, the rules come before
-   `split_ifs` and `update` and the arithmetic after. So the invariant is checked where it is written: one that is false, or too weak to show itself kept,
-   is refused at the line of the loop's first clause, with what was left to show. A proof about the function uses `_result` or
-   `_terminates`, and shows the invariant where the loop starts. A clause on no loop is a compile error in every build; one on a
-   loop with a loop inside it is refused, as not checked yet.
+   the slice's rules (with the grid rules below, in a function with an array), `split_ifs` on the body's `if`s where a turn has to
+   be shown to end, then `algebra`. The prover refuses a fact a step closes without, so each `by` names only what its loop
+   needs: the rules of the statements its body has (`runs_if` only with an `if`, `runs_skip` only with a `Skip`, `runs_call`
+   only with a call), `update` where it assigns, `arith`, `fit` and `undefined_word` where it computes, `index_grid` where it
+   reads an array, a count's `_next` where the invariant counts up to a local the body assigns, and the labels the invariant
+   uses; `_bounded` takes no label. With an `if`, the rules come before `split_ifs`, and `update` and the arithmetic after. In
+   a loop with a loop inside, the inner loop's start takes a count's `_zero` for a count only the inner invariant has, and the
+   labels whose numbers the outer test compares with; its end takes `int_le_antisym` with the outer count's `_next`. So the invariant is checked where it is written: one that is false, or too weak to show itself
+   kept, is refused at the line of the loop's first clause, with what was left to show. A proof about the function uses `_result`
+   or `_terminates`, and shows the invariant where the loop starts. A clause on no loop is a compile error in every build.
+   - **A loop inside a loop with an invariant** needs an invariant of its own, and a `decreases` if the outer loop has one. The
+     outer body is then written as `Seq(pre, Seq(While(f_while2_test, f_while2_body), post))`: the assignments before the inner
+     loop, a `for` loop's first statement among them, the inner loop, and the assignments after it, a `for` loop's update among
+     them. Anything else, such as a loop inside an `if`, or an `if` next to the inner loop, is a compile error under `--proofs`.
+     Loops are numbered in the order they start, so the outer one is `f_while1`. Its checks go on the line of the `}` that ends
+     its body, after the inner loop's, which they use: `_keeps` takes the states before and after the inner loop from the body,
+     and the inner loop's `_result` for what holds where it ends; `_turn_ends` shows the inner loop's invariant where it starts,
+     takes its `_terminates`, and the assignments after it. The inner loop's invariant is about its own start, so the outer
+     locals it never changes are equal there and at its end: what it says of them is what the outer loop knew.
 6. **`make proofs`** runs `tools/proofs.py`: for each example with an item, `mfc --proofs`, then the prover in
    `build/proofs/NAME/`, with `HOLDIR` set and nanoFahr's prover at `PROVER`, by default `../nanoFahr/prover`. A failed proof
    fails, at its `.mfahr` line, with what is left to show. So does a theorem that rests on an oracle or an axiom.
@@ -93,8 +115,29 @@ The theories a proof uses are in [`proof/`](../proof/README.md): `slice`, the me
 | `while_rule` | A loop that runs to its end keeps any invariant its body keeps, and stops where its test is false |
 | `while_terminates` | A loop ends, if each turn of its body ends, keeps the invariant and takes an `int` measure down, which the invariant keeps from going below 0 |
 | `runs_deterministic` | A statement that ends ends in one place |
+| `runs_call`, `call_ends`, `call_result`, `seq_runs`, `args_env_values` | A call taken apart; a theorem that the function ends used where it is called, and one about every end of it; a sequence through a state the proof names; the arguments' locals |
+| `eval_index`, `index_in_range` | An element read: `Index` is `index` of the values, and inside an array it is that element |
+| `is_grid`, `height`, `width`, `cell`, `index_grid` | A grid, such as a `u8[H][W]`: rows of numbers, each as wide as the first. A read inside it is `Num(cell(a, y, x))`, as a rewrite whose conditions `arith` decides from `is_grid` and the sizes |
+| `row_nonzero`, `grid_nonzero`, with `_zero` and `_next` | How many cells are not 0: in row `y` before column `x`, and in the rows before `y`; `_next` adds one cell, or one row |
+| `int_le_antisym` | `b <= a` makes `a <= b` the same as `a == b`: so where a loop that counts up to a bound ends, what the invariant says of the counter is said of the bound |
 | `interp`, `runs_iff_interp` | An interpreter with fuel, proved equal to `runs` |
 | `call`, `call_runs` | A function run on its arguments by the interpreter, every other local `Undefined`, which is what an `example` evaluates; and its result proved to be one `runs` gives |
+
+## What `count` shows
+
+Life's `count`, in `examples/life.mfahr`, counts the live cells of a `u8[H][W]` board, with a `for` loop over the rows and one over
+the columns inside it. Its invariants go in the code: both loops say the board is a grid of `H` rows of `W`, and how far they are;
+the outer one that `live` is `grid_nonzero(board, y, W)`, the cells not 0 in the rows before `y`, the inner one that it is that and
+`row_nonzero(board, y, x)`, the cells before `x` in row `y`, and both that `live` stays small enough never to be `Undefined`.
+
+Eleven theorems, proved by HOL4's kernel, with no oracle or axiom. Ten are the two loops' checks, with no proof written: the inner
+loop's, as for `count_low`, and the outer one's, which go through the inner loop's `_result` and `_terminates`. The eleventh,
+`count_correct`, is next to the code: on any board that is a grid of `H` by `W`, `count` ends and returns
+`grid_nonzero(board, H, W)`, the number of its cells that are not 0. Weakening the inner bound to `live <= y * W` is refused at its
+line, with what is left to show.
+
+`examples/count_low.mfahr` has a call: `count_low_plus` calls `count_low` and adds 1. `count_low_plus_correct` uses
+`count_low_correct` on the call's arguments, `call_ends` for the call, and `seq_runs` through the state after it.
 
 ## What `sum_to` shows
 
@@ -120,6 +163,8 @@ and `tests/proofs.py` checks it on a set of functions.
 
 ## What is left
 
-- **Invariants on nested loops,** whose outer check needs the inner loop's `_result`: refused for now.
 - **Where the loop starts:** that the invariant holds there is still shown by the proof that uses the loop.
-- **Calls and arrays in the slice,** so that Life's `count` can be stated. That is HOL work in `proof/`, then `mfc`'s translation.
+- **Nested loops of other shapes:** an inner loop inside an `if`, or next to an `if`, in a loop with an invariant.
+- **Arrays that change,** `edit` borrows and local arrays, so that Life's `step` can be stated; and arrays of other types than `u8`.
+- **Calls inside expressions,** and the checks of a loop whose body calls: they have only `runs_call`, not the function's theorem.
+- **The compiler:** the slice's own compiler, and `compiled_program_correct`, compile no array read and no call.

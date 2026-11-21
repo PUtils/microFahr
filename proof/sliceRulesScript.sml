@@ -1,5 +1,5 @@
 (* What proofs about slice programs use: runs taken apart one statement at a time, rules for while with an invariant, one of them
-   with a measure, so that a loop is proved to end, and an
+   with a measure, so that a loop is proved to end, rules for a call and for reading an array, and an
    interpreter, proved to agree with runs, so that an example can run a function by evaluation. *)
 Theory sliceRules
 Ancestors
@@ -40,6 +40,14 @@ Theorem runs_if_cond:
     runs env (If c a b) env' <=> ?v. test env c = SOME v /\ if v then runs env a env' else runs env b env'
 Proof
   rw[runs_if] >> Cases_on `test env c` >> simp[] >> Cases_on `x` >> simp[]
+QED
+
+(* A call runs the function on its arguments' values, and puts what it returns in its local. *)
+Theorem runs_call:
+  !x b r args env env'.
+    runs env (Call x b r args) env' <=> ?e. runs (args_env (MAP (eval env) args)) b e /\ env' = (x =+ eval e r) env
+Proof
+  rw[Once runs_cases] >> metis_tac[]
 QED
 
 (* A loop that runs to its end keeps any invariant its body keeps, and stops where its test is false. *)
@@ -87,6 +95,142 @@ Proof
   qpat_x_assum `runs _ _ e2` (strip_assume_tac o ONCE_REWRITE_RULE [runs_cases]) >> gvs[] >> metis_tac[]
 QED
 
+(* ---- Calls: what a theorem about the function called says, used where it is called ---- *)
+
+(* A call ends where the function ends, run on the arguments' values: so a theorem that the function ends, with a result, is one that the
+   call ends, with the result in its local. *)
+Theorem call_ends:
+  !x b r args env e. runs (args_env (MAP (eval env) args)) b e ==> runs env (Call x b r args) ((x =+ eval e r) env)
+Proof
+  rw[runs_call] >> metis_tac[]
+QED
+
+(* And where a call ends, its local holds what the function returns, wherever the function ends: a theorem about every end of the
+   function is one about the call. *)
+Theorem call_result:
+  !x b r args env env' P.
+    runs env (Call x b r args) env' /\ (!e. runs (args_env (MAP (eval env) args)) b e ==> P (eval e r)) ==>
+    ?v. P v /\ env' = (x =+ v) env
+Proof
+  rw[runs_call] >> metis_tac[]
+QED
+
+(* Two statements, run one after the other, through a state a proof names. *)
+Theorem seq_runs:
+  !env a b m e. runs env a m /\ runs m b e ==> runs env (Seq a b) e
+Proof
+  rw[runs_seq] >> metis_tac[]
+QED
+
+(* The arguments' values, local by local. *)
+Theorem args_env_values:
+  !vs i. args_env vs i = if i < LENGTH vs then EL i vs else Undefined
+Proof
+  rw[args_env_def]
+QED
+
+(* ---- Arrays ---- *)
+
+(* A read of an element, by the index's value. *)
+Theorem eval_index:
+  !env a i. eval env (Index a i) = index (eval env a) (eval env i)
+Proof
+  rw[eval_def]
+QED
+
+Theorem index_in_range:
+  !vs i. 0 <= i /\ i < &LENGTH vs ==> index (Arr vs) (Num i) = EL (integer$Num i) vs
+Proof
+  rw[index_def]
+QED
+
+(* A grid, such as a u8[H][W]: an array of rows of numbers, each as long as the first. height and width are its sizes, and cell a y x
+   is the number at row y, column x. *)
+Definition elements_def:
+  (elements (Arr vs) = vs) /\ (elements _ = [])
+End
+
+Definition height_def:
+  height a = (&LENGTH (elements a) : int)
+End
+
+Definition width_def:
+  width a = (&LENGTH (elements (index a (Num 0))) : int)
+End
+
+Definition is_grid_def:
+  is_grid a <=>
+    (?rows. a = Arr rows) /\
+    !y. 0 <= y /\ y < height a ==>
+        ?cs. index a (Num y) = Arr cs /\ &LENGTH cs = width a /\ EVERY (\c. ?n. c = Num n) cs
+End
+
+Definition cell_def:
+  cell a y x = case index (index a (Num y)) (Num x) of Num n => n | _ => 0
+End
+
+(* A read inside a grid is its cell. As a rewrite, with its conditions decided by arithmetic, given is_grid and the sizes. *)
+Theorem index_grid:
+  !a y x. is_grid a /\ 0 <= y /\ y < height a /\ 0 <= x /\ x < width a ==> index (index a (Num y)) (Num x) = Num (cell a y x)
+Proof
+  rw[is_grid_def] >> first_x_assum (qspec_then `y` mp_tac) >> rw[] >>
+  simp[cell_def] >> simp[index_def] >> gvs[listTheory.EVERY_EL] >>
+  `integer$Num x < LENGTH cs` by intLib.ARITH_TAC >> first_x_assum drule >> rw[] >> simp[]
+QED
+
+(* Where a loop that counts up to a bound ends: below it no more, and not past it, so at it. As a rewrite, with its condition decided by
+   arithmetic, so that what the invariant says of the counter is said of the bound. *)
+Theorem int_le_antisym:
+  !a b : int. b <= a ==> (a <= b <=> a = b)
+Proof
+  intLib.ARITH_TAC
+QED
+
+(* How many cells of a grid are not 0: in row y, before column x, and in the rows before y, each w wide. *)
+Definition row_count_def:
+  (row_count a y 0 = (0 : int)) /\
+  (row_count a y (SUC k) = row_count a y k + if cell a y (&k) = 0 then 0 else 1)
+End
+
+Definition row_nonzero_def:
+  row_nonzero a y (x : int) = row_count a y (integer$Num x)
+End
+
+Definition rows_count_def:
+  (rows_count a w 0 = (0 : int)) /\
+  (rows_count a w (SUC k) = rows_count a w k + row_nonzero a (&k) w)
+End
+
+Definition grid_nonzero_def:
+  grid_nonzero a (y : int) w = rows_count a w (integer$Num y)
+End
+
+Theorem row_nonzero_zero:
+  !a y. row_nonzero a y 0 = 0
+Proof
+  rw[row_nonzero_def, row_count_def]
+QED
+
+Theorem row_nonzero_next:
+  !a y x. 0 <= x ==> row_nonzero a y (x + 1) = row_nonzero a y x + if cell a y x = 0 then 0 else 1
+Proof
+  rw[row_nonzero_def] >> `integer$Num (x + 1) = SUC (integer$Num x)` by intLib.ARITH_TAC >>
+  `&integer$Num x = x` by intLib.ARITH_TAC >> simp[row_count_def]
+QED
+
+Theorem grid_nonzero_zero:
+  !a w. grid_nonzero a 0 w = 0
+Proof
+  rw[grid_nonzero_def, rows_count_def]
+QED
+
+Theorem grid_nonzero_next:
+  !a y w. 0 <= y ==> grid_nonzero a (y + 1) w = grid_nonzero a y w + row_nonzero a y w
+Proof
+  rw[grid_nonzero_def] >> `integer$Num (y + 1) = SUC (integer$Num y)` by intLib.ARITH_TAC >>
+  `&integer$Num y = y` by intLib.ARITH_TAC >> simp[rows_count_def]
+QED
+
 (* ---- An interpreter, with fuel, equal to runs ---- *)
 
 Definition interp_def:
@@ -100,7 +244,9 @@ Definition interp_def:
      case test env c of
        SOME T => (case interp k env b of SOME e1 => interp k e1 (While c b) | NONE => NONE)
      | SOME F => SOME env
-     | NONE => NONE)
+     | NONE => NONE) /\
+  (interp (SUC k) env (Call x b r args) =
+     case interp k (args_env (MAP (eval env) args)) b of SOME e => SOME ((x =+ eval e r) env) | NONE => NONE)
 End
 
 Theorem interp_runs:
@@ -134,6 +280,7 @@ Proof
       `interp (k + k') env s = SOME env' /\ interp (k + k') env' (While c s) = SOME env''`
         by metis_tac[interp_more_fuel, ADD_COMM] >>
       simp[interp_def])
+  >- (qexists `SUC k` >> simp[interp_def])
 QED
 
 Theorem runs_iff_interp:
@@ -142,11 +289,7 @@ Proof
   metis_tac[runs_interp, interp_runs]
 QED
 
-(* ---- A function called: its parameters are its first locals, every other local starts Undefined ---- *)
-
-Definition args_env_def:
-  args_env (args : value list) = \i. if i < LENGTH args then EL i args else Undefined
-End
+(* ---- A function called by an example: its parameters are its first locals (args_env), every other local starts Undefined ---- *)
 
 Definition call_def:
   call body result args fuel =
