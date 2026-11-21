@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks mfc's side of the proofs, with no HOL4: proof items change nothing about the program, mfc --proofs keeps every item on its
-own line, labels and functions in the slice are written as the slice's syntax trees, a function outside the slice is named with why,
-and what is wrong is refused. make proofs checks the proofs themselves.
+own line, labels and functions in the slice are written as the slice's syntax trees, arrays and calls among them, nested loops' checks
+are written after their inner loops', a function outside the slice is named with why, and what is wrong is refused. make proofs checks the proofs themselves.
 
 usage: proofs.py MFC [MFC ...]
 """
@@ -110,7 +110,108 @@ CLAUSE_LINE = ("spec bool count_while1_invariant(fn(num) -> value start, fn(num)
                "(exists int n, int i, int s where e(0) == Num(n) and e(1) == Num(i) and e(2) == Num(s) and "
                "(0 <= i and i <= n and s == 2 * i)); } "
                "spec int count_while1_measure(fn(num) -> value e) { return match (e(0)) { Num(n) => match (e(1)) { Num(i) => "
-               "(n - i), Undefined => 0 }, Undefined => 0 }; } theorem count_while1_keeps(")
+               "(n - i), _ => 0 }, _ => 0 }; } theorem count_while1_keeps(")
+
+# Arrays and calls: read u8 arrays are locals holding Arr values, an element is Index, a call is Call into its local.
+ARRAYS = """@W (4)
+@H (2)
+
+i64 twice(i64 a) {
+    i64 b = a * 2;
+    ret b;
+}
+
+i64 cells(read u8[H][W] g, i64 in 0..2 y) {
+    i64 s = 0;
+    if (g[y][0] != 0) {
+        s = s + 1;
+    }
+    if (g[y][1] as i64 <= 3) {
+        s = s + g[y][1] as i64;
+    } else {
+        s--;
+    }
+    i64 t = twice(s);
+    s = twice(t);
+    ret s;
+}
+
+i64 early(i64 a) {
+    i64 b = later(a);
+    ret b;
+}
+
+i64 later(i64 a) {
+    ret a;
+}
+
+i64 inside(i64 a) {
+    i64 b = twice(a) + 1;
+    ret b;
+}
+
+i64 first(read u8[W] r) {
+    i64 v = r[0] as i64;
+    ret v;
+}
+
+i64 second_row(read u8[H][W] g) {
+    i64 v = first(g[1]);
+    ret v;
+}
+
+i64 main() {
+    ret 0;
+}
+"""
+ARRAYS_EXPECTED = {
+    4: "spec stmt twice_body() { return Assign(1, Bin(Times, Var(0), Const(2))); } spec exp twice_result() { return Var(1); }",
+    # != and <= are the opposite of == and <: their branches are swapped. as i64 of a u8 element changes nothing.
+    9: "spec stmt cells_body() { return Seq(Assign(2, Const(0)), Seq(If(Same(Index(Index(Var(0), Var(1)), Const(0)), Const(0)), Skip, "
+       "Assign(2, Bin(Plus, Var(2), Const(1)))), Seq(If(Less(Const(3), Index(Index(Var(0), Var(1)), Const(1))), "
+       "Assign(2, Bin(Minus, Var(2), Const(1))), Assign(2, Bin(Plus, Var(2), Index(Index(Var(0), Var(1)), Const(1))))), "
+       "Seq(Call(3, twice_body, twice_result, [Var(2)]), Call(2, twice_body, twice_result, [Var(3)]))))); } "
+       "spec exp cells_result() { return Var(2); }",
+    38: "spec stmt first_body() { return Assign(1, Index(Var(0), Const(0))); } spec exp first_result() { return Var(1); }",
+    43: "spec stmt second_row_body() { return Call(1, first_body, first_result, [Index(Var(0), Const(1))]); } "
+        "spec exp second_row_result() { return Var(1); }",
+}
+ARRAYS_NOTES = [
+    "a.mfahr:25: note: early is not in the proofs' slice: it calls a function that is not in the slice, or comes after it in the file",
+    "a.mfahr:34: note: inside is not in the proofs' slice: it calls a function inside an expression, not as the whole value of a "
+    "declaration or an assignment",
+]
+
+# A loop with an invariant and a loop inside: the inner loop's checks on its clause's line, the outer's on the line of the } that
+# ends its body, using the inner loop's _result and _terminates.
+NESTED = """i64 grid(i64 in 0..10 n) {
+    i64 s = 0;
+    for (i64 i = 0; i < n; i++)
+        invariant 0 <= i and i <= n and s == 3 * i
+        decreases n - i
+    {
+        i64 in 0..4 k = 0;
+        while (k < 3)
+            invariant 0 <= k and k <= 3 and s == 3 * i + k
+            decreases 3 - k
+        {
+            s++;
+            k++;
+        }
+    }
+    ret s;
+}
+i64 main() { ret 0; }
+"""
+NESTED_BAD = [
+    (NESTED.replace("        i64 in 0..4 k = 0;\n", "        i64 in 0..4 k = 0;\n        if (k < 1) {\n").replace("            k++;\n        }\n",
+                                                                                                       "            k++;\n        }\n        }\n"),
+     "n.mfahr:4:9: error: a loop with an invariant can hold one loop, among its own statements, with only assignments before and after it"),
+    (NESTED.replace("            invariant 0 <= k and k <= 3 and s == 3 * i + k\n            decreases 3 - k\n", ""),
+     "n.mfahr:4:9: error: a loop inside a loop with an invariant needs an invariant of its own"),
+    (NESTED.replace("            decreases 3 - k\n", ""),
+     "n.mfahr:4:9: error: a loop inside a loop with a decreases needs a decreases of its own"),
+]
 
 REFUSED = [
     ("i64 main() {\n    i64 x = 0;\n    invariant x == 0\n    ret x;\n}\n",
@@ -198,6 +299,31 @@ def check(mfc, bad):
         code, _, err = run([mfc, "--proofs", "twice.fp", "twice.mfahr"], d)
         if code != 1 or "a loop has one decreases" not in err:
             bad.append(f"{mfc}: two decreases are not refused: {err}")
+        # Arrays and calls.
+        write("a.mfahr", ARRAYS)
+        code, _, err = run([mfc, "--proofs", "a.fp", "a.mfahr"], d)
+        lines = open(os.path.join(d, "a.fp")).read().split("\n") if code == 0 else []
+        for n, want in ARRAYS_EXPECTED.items():
+            got = lines[n - 1] if n - 1 < len(lines) else None
+            if got != want:
+                bad.append(f"{mfc}: a.fp line {n} is\n    {got!r}\n  and should be\n    {want!r}")
+        for note in ARRAYS_NOTES:
+            if note not in err:
+                bad.append(f"{mfc}: --proofs does not say {note!r}; it says:\n{err}")
+        # Nested loops.
+        write("n.mfahr", NESTED)
+        code, _, err = run([mfc, "--proofs", "n.fp", "n.mfahr"], d)
+        lines = open(os.path.join(d, "n.fp")).read().split("\n") if code == 0 else []
+        if code != 0 or len(lines) < 15 or "spec stmt grid_while1_body() { return Seq(Assign(3, Const(0)), Seq(While(grid_while2_test, " \
+                "grid_while2_body), Assign(2, Bin(Plus, Var(2), Const(1))))); }" not in lines[0] or lines[3] != "" \
+                or not lines[8].startswith("spec bool grid_while2_invariant(") or not lines[14].startswith("spec bool grid_while1_invariant(") \
+                or "grid_while2_result(m1, m2)" not in lines[14] or "grid_while2_terminates(m1)" not in lines[14]:
+            bad.append(f"{mfc}: nested loops are not written as expected: {err}\n    " + "\n    ".join(l[:300] for l in lines[:16]))
+        for text, message in NESTED_BAD:
+            write("n.mfahr", text)
+            code, _, err = run([mfc, "--proofs", "n.fp", "n.mfahr"], d)
+            if code != 1 or message not in err:
+                bad.append(f"{mfc}: expected {message!r}, got status {code}:\n{err}")
         code, _, err = run([mfc, "--proofs", "x.fp", "plain.mfahr", "x.mfahr"], d)
         if code != 2:
             bad.append(f"{mfc}: --proofs with two files should be refused as usage")
@@ -210,7 +336,8 @@ def main():
     if bad:
         print("FAIL proofs:\n  " + "\n  ".join(bad))
         return 1
-    print(f"PASS proofs: items and loop clauses left out of the program, written line for line, functions, labels and invariants as the slice's data, "
+    print(f"PASS proofs: items and loop clauses left out of the program, written line for line, functions, labels, invariants, "
+          f"arrays, calls and nested loops as the slice's data, "
           f"for {len(sys.argv) - 1} builds")
     return 0
 

@@ -15,6 +15,13 @@ i64 count_low(i64 in 0..1000 n) {
     ret c;
 }
 
+// A call: count_low's theorem, used where it is called.
+i64 count_low_plus(i64 in 0..1000 n) {
+    i64 c = count_low(n);
+    i64 d = c + 1;
+    ret d;
+}
+
 i64 main() {
     i64 c = count_low(600) else { ret -1; };
     ret c;
@@ -22,6 +29,7 @@ i64 main() {
 
 example {
     assert call(count_low_body, count_low_result, [Num(600)], 100000) == Some(Num(500));
+    assert call(count_low_plus_body, count_low_plus_result, [Num(600)], 100000) == Some(Num(501));
 }
 
 // For any n in count_low's range, count_low ends, and what it counts is between 0 and n.
@@ -37,4 +45,22 @@ theorem count_low_correct(fn(num) -> value env, int n)
     have exists int c where e'(2) == Num(c) and 0 <= c and c <= n
         by arith(count_low_while1_invariant, count_low_while1_test, test, eval, update);
     by with e', with c, simplify(count_low_body, count_low_result, runs_seq, runs_assign, update, eval);
+}
+
+// count_low_plus is Seq(Call(1, count_low_body, count_low_result, [Var(0)]), Assign(2, ...)): it ends, and returns one more than
+// what count_low counts.
+theorem count_low_plus_correct(fn(num) -> value env, int n)
+    requires env(0) == Num(n)
+    requires 0 <= n and n < 1000
+    ensures  exists fn(num) -> value env', int d where
+                 runs(env, count_low_plus_body, env') and eval(env', count_low_plus_result) == Num(d) and 1 <= d and d <= n + 1
+{
+    // count_low ends on the call's argument, so the call ends, with what it returns in c.
+    count_low_correct(args_env([Num(n)]), n) by simplify(args_env_values);
+    call_ends(1, count_low_body, count_low_result, [Var(0)], env, env') by simplify(eval);
+    let mid = update(1, eval(env', count_low_result), env);
+    let last = update(2, eval(mid, Bin(Plus, Var(1), Const(1))), mid);
+    seq_runs(env, Call(1, count_low_body, count_low_result, [Var(0)]), Assign(2, Bin(Plus, Var(1), Const(1))), mid, last)
+        by simplify(runs_assign);
+    by with last, with c + 1, arith(count_low_plus_body, count_low_plus_result, eval, update, arith, fit, undefined_word);
 }

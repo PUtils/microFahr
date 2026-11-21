@@ -38,12 +38,17 @@ Appends formatted text to a growing buffer.
 **Parameters**
 
 - b      - the buffer
-- format - a printf format, whose result is under 512 bytes
+- format - a printf format
 
 
 **Return value**
 
 - None.
+
+
+**Errors**
+
+- Exits with status 1 when out of memory.
 
 ## `starts_word`
 
@@ -196,13 +201,13 @@ changes nothing about what the body does; a parameter's is proved by the caller,
 
 - 1 if it is, otherwise 0.
 
-## `find_local`
+## `find_entry`
 
 ```c
-static int find_local(const Slice *s, const char *name);
+static const Local *find_entry(const Slice *s, const char *name);
 ```
 
-Finds the slot of the innermost local with a name.
+Finds the innermost local with a name.
 
 
 **Parameters**
@@ -213,12 +218,31 @@ Finds the slot of the innermost local with a name.
 
 **Return value**
 
-- The slot, or -1 if no local has the name.
+- The local, or NULL if no local has the name.
+
+## `find_local`
+
+```c
+static int find_local(const Slice *s, const char *name);
+```
+
+Finds the slot of the innermost local with a name, if it is a number, not an array.
+
+
+**Parameters**
+
+- s    - the translation
+- name - the name
+
+
+**Return value**
+
+- The slot, or -1 if no local that is a number has the name.
 
 ## `declare`
 
 ```c
-static int declare(Slice *s, const Node *n, const char *name);
+static int declare(Slice *s, const Node *n, const char *name, int array);
 ```
 
 Gives a new local the next slot. Every declaration has its own, so a local that goes out of scope never shares one with a later local.
@@ -226,14 +250,35 @@ Gives a new local the next slot. Every declaration has its own, so a local that 
 
 **Parameters**
 
-- s    - the translation
-- n    - the declaration, for the reason if there are too many
-- name - the local's name
+- s     - the translation
+- n     - the declaration, for the reason if there are too many
+- name  - the local's name
+- array - 1 for a read-only array, 0 for a number
 
 
 **Return value**
 
 - Its slot, or -1 with the reason recorded.
+
+## `slice_array`
+
+```c
+static int slice_array(Slice *s, const Node *e, Buf *out);
+```
+
+Writes an array, or a row of one, as the slice's exp: an array local is Var(slot), and a[i], where a is one, is Index(a, i).
+
+
+**Parameters**
+
+- s   - the translation
+- e   - the array's expression
+- out - receives its text
+
+
+**Return value**
+
+- 1, or 0 with the reason recorded.
 
 ## `slice_exp`
 
@@ -241,7 +286,8 @@ Gives a new local the next slot. Every declaration has its own, so a local that 
 static int slice_exp(Slice *s, const Node *e, Buf *out);
 ```
 
-Writes an expression as the slice's exp: a number, a local, or +, - and * of those.
+Writes an expression as the slice's exp: a number, a local, +, - and * of those, and an element of an array, as a u8 or cast to i64,
+which changes nothing about its value.
 
 
 **Parameters**
@@ -258,22 +304,64 @@ Writes an expression as the slice's exp: a number, a local, or +, - and * of tho
 ## `slice_cond`
 
 ```c
-static int slice_cond(Slice *s, const Node *e, Buf *out);
+static int slice_cond(Slice *s, const Node *e, Buf *out, int *negated);
 ```
 
-Writes a condition as the slice's cond: a < b, a > b, which is b < a, or a == b.
+Writes a condition as the slice's cond: a < b, a > b, which is b < a, or a == b. Where negated is not NULL, also a != b, a <= b and
+a >= b, as the cond they are the opposite of: a == b, b < a and a < b.
 
 
 **Parameters**
 
-- s   - the translation
-- e   - the condition
-- out - receives its text
+- s       - the translation
+- e       - the condition
+- out     - receives its text
+- negated - receives 1 if what is written is the opposite of the condition, else 0; or NULL where only <, > and == are allowed
 
 
 **Return value**
 
 - 1, or 0 with the reason recorded.
+
+## `slice_call`
+
+```c
+static int slice_call(Slice *s, const Node *call, int slot, Buf *out);
+```
+
+Writes a call whose value goes into a local as the slice's Call(slot, g_body, g_result, [arguments]): the function called is one written
+into the slice before this one, and an argument is an expression, an array parameter or a row of one.
+
+
+**Parameters**
+
+- s    - the translation
+- call - the N_CALL
+- slot - the local that receives the value
+- out  - receives the text
+
+
+**Return value**
+
+- 1, or 0 with the reason recorded.
+
+## `holds_loop`
+
+```c
+static int holds_loop(const Node *n);
+```
+
+Tests whether one statement is a loop or holds one.
+
+
+**Parameters**
+
+- n - the statement, or NULL
+
+
+**Return value**
+
+- 1 if it does, otherwise 0.
 
 ## `has_loop`
 
@@ -356,7 +444,8 @@ Tests whether the i-th local recorded is the innermost one of its name, so the o
 static void bind_locals(const Slice *s, const char *text, Buf *names, Buf *facts);
 ```
 
-Gives a clause's names their values: for each local in scope that the clause uses, int NAME for an exists, and e(SLOT) == Num(NAME).
+Gives a clause's names their values: for each local in scope that the clause uses, int NAME for an exists, and e(SLOT) == Num(NAME); or,
+for an array, value NAME and e(SLOT) == NAME.
 
 
 **Parameters**
@@ -371,10 +460,75 @@ Gives a clause's names their values: for each local in scope that the clause use
 
 - None.
 
+## `end_line`
+
+```c
+static int end_line(const Node *block);
+```
+
+Finds the line of the } that ends a block, in the source text, past comments, strings and characters.
+
+
+**Parameters**
+
+- block - an N_BLOCK, at its {
+
+
+**Return value**
+
+- The line, or the block's own line if the text is not there.
+
+## `facts_list`
+
+```c
+static void facts_list(const Slice *s, Buf *b, int ifs);
+```
+
+Appends what the loops' checks are proved with: the slice's definitions and rules for statements, with runs_if_cond for a proof that a
+turn ends, or runs_if for one that a turn keeps the invariant; the rules for grids, in a function with an array; and the labels.
+
+
+**Parameters**
+
+- s   - the translation
+- b   - receives the list, after a ", " if it is not empty
+- ifs - 1 for runs_if_cond, 0 for runs_if
+
+
+**Return value**
+
+- None.
+
+## `loop_clauses`
+
+```c
+static const Clause *loop_clauses(const Node *loop, const Node *body, const Clause **measure, Buf *inv);
+```
+
+Finds a loop's invariant and decreases clauses: those between its condition and its body.
+
+
+**Parameters**
+
+- loop    - the N_WHILE or N_FOR
+- body    - its block
+- measure - receives its decreases clause, or NULL
+- inv     - receives its invariants, each in brackets, joined with and; or NULL not to
+
+
+**Return value**
+
+- Its first clause, or NULL if it has none.
+
+
+**Errors**
+
+- A compile error for two decreases clauses.
+
 ## `loop_checks`
 
 ```c
-static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, int number);
+static void loop_checks(Slice *s, const Node *loop, const Node *body, const Node *update, int number, const Nest *nest);
 ```
 
 Writes what a loop's invariant and decreases clauses mean, and their checks, for the line of its first clause. f_whileN_invariant(start, e) is
@@ -384,6 +538,9 @@ body keeps the invariant; with a measure, f_whileN_bounded and f_whileN_turn_end
 not below 0; and from those, by the slice's rules, f_whileN_result, where the loop ends the invariant holds and the test is false, and
 f_whileN_terminates, the loop ends. A proof about the function uses the last two.
 
+A loop with a loop inside has its checks on the line of the } that ends its body, after the inner loop's, which they use: a turn runs the
+assignments before the inner loop, then the inner loop, whose _result, or _terminates, says where it ends, then the assignments after it.
+
 
 **Parameters**
 
@@ -392,6 +549,7 @@ f_whileN_terminates, the loop ends. A proof about the function uses the last two
 - body   - its block
 - update - a for loop's update, or NULL
 - number - the loop's number in its function
+- nest   - the pieces of its body, for a loop with a loop inside, or NULL
 
 
 **Return value**
@@ -401,7 +559,75 @@ f_whileN_terminates, the loop ends. A proof about the function uses the last two
 
 **Errors**
 
-- A compile error for two decreases clauses, and for clauses on a loop with a loop inside, which are not checked yet.
+- A compile error for an inner loop with no invariant, or with no decreases inside a loop that has one.
+
+## `plain_assignment`
+
+```c
+static int plain_assignment(const Node *n);
+```
+
+Tests whether a statement is a declaration with a value, an assignment, ++ or --, with no call.
+
+
+**Parameters**
+
+- n - the statement
+
+
+**Return value**
+
+- 1 if it is, otherwise 0.
+
+## `join_seq`
+
+```c
+static void join_seq(char **parts, int count, Buf *out);
+```
+
+Writes statements' texts as one stmt: Skip for none, the statement for one, and Seq(a, rest) for more. Frees the texts.
+
+
+**Parameters**
+
+- parts - the texts
+- count - how many
+- out   - receives the stmt
+
+
+**Return value**
+
+- None.
+
+## `slice_nest`
+
+```c
+static int slice_nest(Slice *s, const Clause *clause, const Node *body, const Node *update, Buf *out, Nest *nest);
+```
+
+Writes the body of a loop with an invariant and a loop inside as Seq(pre, Seq(While(f_whileK_test, f_whileK_body), post)): the assignments
+before the inner loop, a for loop's first statement among them, the inner loop, and the assignments after it, the outer for loop's update
+among them. So the outer loop's checks can use where the inner loop ends.
+
+
+**Parameters**
+
+- s      - the translation
+- clause - the outer loop's first clause, for errors
+- body   - the outer loop's block
+- update - its update, or NULL
+- out    - receives the body
+- nest   - receives the pieces, zeroed before
+
+
+**Return value**
+
+- 1, or 0 with the reason recorded.
+
+
+**Errors**
+
+- A compile error for a body with other than one loop among its own statements, and only assignments before and after it.
 
 ## `slice_loop`
 
@@ -410,7 +636,8 @@ static int slice_loop(Slice *s, const Node *loop, const Node *cond, const Node *
 ```
 
 Writes a loop as While(f_whileN_test, f_whileN_body), and its test and body as specs of their own, so that a proof can name them, and what
-its invariant and decreases clauses say, with their checks: see loop_checks.
+its invariant and decreases clauses say, with their checks: see loop_checks. Loops are numbered in the order they start, so an outer loop's
+number is below its inner loops'.
 
 
 **Parameters**
