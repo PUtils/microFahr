@@ -1,4 +1,4 @@
-# Arrays
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> Arrays</h1>
 
 *Types.*
 

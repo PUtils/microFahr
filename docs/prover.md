@@ -1,4 +1,4 @@
-# Proofs in mfc
+<h1><img src="logo/microfahr-mark.svg" alt="" height="32"> Proofs in mfc</h1>
 
 **Status: built, 2026-11-20; arrays, calls and nested loops, 2026-11-21.** `mfc --proofs` and `make proofs` work, loop invariants
 and measures written in the code are checked, `examples/sum_to.mfahr` is proved: it ends, and returns what it should, and so is Life's

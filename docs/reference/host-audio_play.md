@@ -1,4 +1,4 @@
-# `audio_play`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>audio_play</code></h1>
 
 *Host calls. Status: Designed; no host implements it yet.*
 

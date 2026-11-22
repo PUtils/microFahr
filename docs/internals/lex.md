@@ -1,4 +1,4 @@
-# `src/lex.c`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>src/lex.c</code></h1>
 
 The lexer: source text in, a list of tokens out.
 

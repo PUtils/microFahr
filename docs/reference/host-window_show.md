@@ -1,4 +1,4 @@
-# `window_show`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>window_show</code></h1>
 
 *Host calls. Status: Designed; no host implements it yet.*
 

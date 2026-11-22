@@ -1,4 +1,4 @@
-# Proof
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> Proof</h1>
 
 *Concepts.*
 

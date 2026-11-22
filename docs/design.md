@@ -1,4 +1,4 @@
-# MicroFahr
+<h1><img src="logo/microfahr-mark.svg" alt="" height="32"> MicroFahr</h1>
 
 **Status: the compiler runs real programs, but it is tested, not proved.** Two programs were written first, and the language was
 worked out from what they asked for: [Life](../examples/life.mfahr) and [the fire](../examples/fire.mfahr). Life was

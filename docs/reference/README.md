@@ -1,4 +1,4 @@
-# MicroFahr reference
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> MicroFahr reference</h1>
 
 Every keyword, type, operator and host call has a page here, in the style of cppreference. `tests/check_reference.py` fails the build if one is missing, or an example stops doing what it says.
 

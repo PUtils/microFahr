@@ -1,4 +1,4 @@
-# Literals
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> Literals</h1>
 
 *Concepts.*
 

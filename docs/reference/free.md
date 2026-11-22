@@ -1,4 +1,4 @@
-# `free`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>free</code></h1>
 
 *Built in.*
 

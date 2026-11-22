@@ -1,4 +1,4 @@
-# Proving MicroFahr
+<h1><img src="../docs/logo/microfahr-mark.svg" alt="" height="32"> Proving MicroFahr</h1>
 
 **Decided 2026-11-05: the compiler is proved in HOL4 and built with CakeML.** Everything it says a program means becomes a theorem, not a
 promise from tested code. Fahr extends the same definitions, so that ENOUGH!, written in Fahr, can be proved on top of them.

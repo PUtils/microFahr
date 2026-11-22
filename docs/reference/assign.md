@@ -1,4 +1,4 @@
-# `=` assignment
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>=</code> assignment</h1>
 
 *Operators.*
 

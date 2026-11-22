@@ -1,4 +1,4 @@
-# `^`, `<<`, `>>` (not in MicroFahr)
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>^</code>, <code>&lt;&lt;</code>, <code>&gt;&gt;</code> (not in MicroFahr)</h1>
 
 *Operators.*
 

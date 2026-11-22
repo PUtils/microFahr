@@ -1,4 +1,4 @@
-# `src/main.c`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>src/main.c</code></h1>
 
 The MicroFahr compiler's entry point.
 

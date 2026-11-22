@@ -1,4 +1,4 @@
-# `host/mfwindow.c`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>host/mfwindow.c</code></h1>
 
 A window, for programs that ask for one, built on raylib. This is host code, outside the sandbox and outside the proofs, and it is kept small for that reason. The program only hands over finished frames and is told about input. Everything these functions read comes from the program, so nothing here trusts a size.
 

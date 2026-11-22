@@ -1,4 +1,4 @@
-# `src/proofs.c`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>src/proofs.c</code></h1>
 
 Proofs in a program: spec, theorem and example items, taken out before lexing and written, with the program's labels and its functions inside the slice, to a file for nanoFahr's prover. See docs/prover.md.
 

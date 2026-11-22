@@ -1,4 +1,4 @@
-# The compiler's functions
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> The compiler's functions</h1>
 
 Generated from the documentation blocks in `src/`, by `tools/gen_internals.py`. Edit the source, not these pages.
 

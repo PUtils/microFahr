@@ -1,4 +1,4 @@
-# Pointers: `*`, `&`, `ptr`, `adr`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> Pointers: <code>*</code>, <code>&amp;</code>, <code>ptr</code>, <code>adr</code></h1>
 
 *Types.*
 

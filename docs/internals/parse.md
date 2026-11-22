@@ -1,4 +1,4 @@
-# `src/parse.c`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>src/parse.c</code></h1>
 
 The parser: tokens in, a syntax tree out. It checks shape only. Whether a program makes sense, such as whether a name exists or an index is proved in range, is for the next pass.
 

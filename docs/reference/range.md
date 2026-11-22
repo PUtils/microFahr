@@ -1,4 +1,4 @@
-# Range types, `T in from..to`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> Range types, <code>T in from..to</code></h1>
 
 *Types.*
 

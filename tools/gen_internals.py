@@ -17,7 +17,7 @@ def render(path):
     with open(os.path.join(ROOT, path)) as f:
         text = f.read()
     first = re.match(r"/\*(.*?)\*/", text, re.S)
-    out = [f"# `{path}`\n", " ".join(first.group(1).split()) + "\n"]
+    out = [f'<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>{path}</code></h1>\n', " ".join(first.group(1).split()) + "\n"]
     names = []
     for m in BLOCK.finditer(text):
         name = m.group(1)
@@ -43,7 +43,7 @@ def render(path):
 def main():
     check = "--check" in sys.argv
     want = {}
-    index = "# The compiler's functions\n\nGenerated from the documentation blocks in `src/`, by `tools/gen_internals.py`. Edit the source, not these pages.\n\n"
+    index = '<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> The compiler\'s functions</h1>\n\n' + "Generated from the documentation blocks in `src/`, by `tools/gen_internals.py`. Edit the source, not these pages.\n\n"
     count = 0
     for path in sorted(glob.glob(os.path.join(ROOT, "src", "*.c")) + glob.glob(os.path.join(ROOT, "host", "*.c"))):
         rel = os.path.relpath(path, ROOT)
