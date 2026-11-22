@@ -1,7 +1,7 @@
-# MicroFahr
+<h1><img src="logo/microfahr-mark.svg" alt="" height="32"> MicroFahr</h1>
 
 **Status: the compiler runs real programs, but it is tested, not proved.** Two programs were written first, and the language was
-worked out from what they asked for: [Life](../examples/life.fahr) and [the fire](../examples/fire.fahr). Life was
+worked out from what they asked for: [Life](../examples/life.mfahr) and [the fire](../examples/fire.mfahr). Life was
 also [compiled by hand](../examples/life.nfahr), run on nanoFahr, and matched an independent simulation: all four
 generations, exit code 5.
 
@@ -262,10 +262,10 @@ for 60 frames a second, before that copy.
 ## Building a program
 
 ```
-mfc life.fahr -o life       # an executable. With no -o, a.out
+mfc life.mfahr -o life       # an executable. With no -o, a.out
 ./life
-mfc life.fahr -S -o l.nfahr # stop at assembly
-mfc life.fahr --nfb -o l.nfb  # stop at bytecode, for another host
+mfc life.mfahr -S -o l.nfahr # stop at assembly
+mfc life.mfahr --nfb -o l.nfb  # stop at bytecode, for another host
 ```
 
 `mfc` holds nanoFahr's assembler and a small runner, so it is one file with nothing to find at runtime. An executable is the runner, the bytecode, the bytecode's length, and a
@@ -280,7 +280,7 @@ using anything else is refused when it is built, not when it runs. Anything more
 **No linker and no object files.** Every source file is named on one command line and compiled together, into one `.nfahr`:
 
 ```
-mfc main.fahr ui.fahr -o game.nfahr
+mfc main.mfahr ui.mfahr -o game.nfahr
 ```
 
 They share one namespace and one set of labels, in the order given, and `global { }` still appears once. Nothing can start in one file and finish in the next. `.ifahr`, imports and separate compilation wait for

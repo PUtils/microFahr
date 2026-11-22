@@ -1,4 +1,4 @@
-# `<` less than
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>&lt;</code> less than</h1>
 
 *Operators.*
 

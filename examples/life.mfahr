@@ -1,0 +1,109 @@
+// Conway's Game of Life, on a small board, printing each generation.
+// mfc examples/life.mfahr -o life, then ./life.
+
+@W (16)
+@H (8)
+@GENERATIONS (4)
+
+host void print(read u8[] text) = 1;   // capability 1
+
+global {
+    u8[H][W] a;                    // two boards: read one, write the other
+    u8[H][W] b;
+}
+
+// Borders stay dead, so every neighbour of a cell inside them exists. The compiler can see
+// that from the ranges, so these indices need no check.
+void step(read u8[H][W] from, edit u8[H][W] to) {
+    for (i64 y = 1; y < H - 1; y++) {
+        for (i64 x = 1; x < W - 1; x++) {
+            // Counted in i64, so the compiler can see it never wraps: eight cells of at most 255 each.
+            i64 n = from[y - 1][x - 1] as i64 + from[y - 1][x] as i64 + from[y - 1][x + 1] as i64
+                  + from[y][x - 1] as i64                         + from[y][x + 1] as i64
+                  + from[y + 1][x - 1] as i64 + from[y + 1][x] as i64 + from[y + 1][x + 1] as i64;
+            bool alive = from[y][x] != 0;
+            if (n == 3 or (alive and n == 2)) {
+                to[y][x] = 1;
+            } else {
+                to[y][x] = 0;
+            }
+        }
+    }
+}
+
+void show(read u8[H][W] board) {
+    u8[W + 1] line = 0;
+    line[W] = '\n';
+    for (i64 y = 0; y < H; y++) {
+        for (i64 x = 0; x < W; x++) {
+            if (board[y][x] != 0) {
+                line[x] = '#';
+            } else {
+                line[x] = '.';
+            }
+        }
+        print(line);
+    }
+}
+
+// live could become Undefined. Adding to it needs no check: it spreads, and is tested once, by the caller. The invariants say it
+// never is: make proofs checks them, and count_correct, below, proves count returns how many cells are alive.
+i64 count(read u8[H][W] board) {
+    i64 live = 0;
+    for (i64 y = 0; y < H; y++)
+        invariant is_grid(board) and height(board) == to_int(H) and width(board) == to_int(W)
+        invariant 0 <= y and y <= to_int(H) and live == grid_nonzero(board, y, to_int(W))
+        invariant 0 <= live and live <= y * to_int(W)
+        decreases to_int(H) - y
+    {
+        for (i64 x = 0; x < W; x++)
+            invariant is_grid(board) and height(board) == to_int(H) and width(board) == to_int(W)
+            invariant 0 <= y and y < to_int(H) and 0 <= x and x <= to_int(W)
+            invariant live == grid_nonzero(board, y, to_int(W)) + row_nonzero(board, y, x)
+            invariant 0 <= live and live <= y * to_int(W) + x
+            decreases to_int(W) - x
+        {
+            if (board[y][x] != 0) {
+                live++;
+            }
+        }
+    }
+    ret live;
+}
+
+// count ends, on any board of H rows of W numbers, and returns how many of its cells are not 0: grid_nonzero(board, H, W) counts
+// them, row by row, in sliceRules. The board is local 0, live 1, y 2 and x 3.
+theorem count_correct(fn(num) -> value env, value board)
+    requires env(0) == board
+    requires is_grid(board) and height(board) == to_int(H) and width(board) == to_int(W)
+    ensures  exists fn(num) -> value env' where
+                 runs(env, count_body, env') and eval(env', count_result) == Num(grid_nonzero(board, to_int(H), to_int(W)))
+{
+    // Before the outer loop: live and y are 0, so its invariant holds, and it ends.
+    let start = update(2, Num(0), update(1, Num(0), env));
+    count_while1_terminates(start) by arith(count_while1_invariant, update, grid_nonzero_zero);
+    // Where it ends, y is H, so live counts every row.
+    have e'(1) == Num(grid_nonzero(board, to_int(H), to_int(W)))
+        by arith(count_while1_invariant, count_while1_test, test, eval, update, int_le_antisym, H);
+    by with e', simplify(count_body, count_result, runs_seq, runs_assign, eval);
+}
+
+i64 main() {
+    // A glider.
+    a[1][2] = 1;
+    a[2][3] = 1;
+    a[3][1] = 1;
+    a[3][2] = 1;
+    a[3][3] = 1;
+    for (i64 g = 0; g < GENERATIONS; g++) {
+        if (g % 2 == 0) {
+            show(a);
+            step(a, b);
+        } else {
+            show(b);
+            step(b, a);
+        }
+    }
+    i64 live = count(a) else { ret -1; };
+    ret live;
+}

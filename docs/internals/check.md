@@ -1,4 +1,4 @@
-# `src/check.c`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>src/check.c</code></h1>
 
 The type checker. It decides whether a program means anything, and enforces the language's two rules about proof: a value used in a condition, an index or a host call has to be proved not to be Undefined, and an array index has to be proved in range and a divisor not zero. Proof is tracked through the code, with no marker in the types. A proof is only ever made more cautious by what the checker cannot see, so a correct program may need a test written out before it compiles. That is the intended trade.
 

@@ -343,7 +343,7 @@ NO_MAIN = [
 
 
 def run(mfc, source):
-    with tempfile.NamedTemporaryFile("w", suffix=".fahr", delete=False, encoding="utf8") as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".mfahr", delete=False, encoding="utf8") as f:
         f.write(source)
     done = subprocess.run([mfc, "--check", f.name], capture_output=True, text=True, encoding="utf8", errors="replace")
     os.unlink(f.name)
@@ -352,7 +352,7 @@ def run(mfc, source):
 
 def check_format(mfc):
     """An error shows where it is, what is wrong, its line with a caret under the place, a fix, and a page."""
-    with tempfile.NamedTemporaryFile("w", suffix=".fahr", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".mfahr", delete=False) as f:
         f.write("i64 main() {\n\tu8[4] a = 0;\n\ti64 i = 5;\n\tret a[i] as i64;\n}\n")
     done = subprocess.run([mfc, "--check", f.name], capture_output=True, text=True)
     os.unlink(f.name)
@@ -372,10 +372,10 @@ def main():
     refused = [r for r in REFUSED if r[1]]
     for mfc in sys.argv[1:]:
         for name in ["life", "fire"]:
-            done = subprocess.run([mfc, "--check", os.path.join(ROOT, "examples", name + ".fahr")],
+            done = subprocess.run([mfc, "--check", os.path.join(ROOT, "examples", name + ".mfahr")],
                                   capture_output=True, text=True)
             if done.returncode != 0:
-                print(f"FAIL {name}.fahr does not check: {done.stderr.strip()}")
+                print(f"FAIL {name}.mfahr does not check: {done.stderr.strip()}")
                 ok = False
         for source in ACCEPTED:
             done = run(mfc, source + MAIN)

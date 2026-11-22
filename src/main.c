@@ -218,20 +218,23 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
  * Parameters
  *   argc - the argument count
  *   argv - source files, and: -o FILE to name the output, a.out by default, -S to stop at assembly, --nfb to stop at bytecode, --dump to print the
- *          syntax tree, --check to only check, --heap BYTES
+ *          syntax tree, --check to only check, --heap BYTES, --proofs FILE to check one source file and write its proofs to FILE for the prover
  *
  * Return value
  *   0 on success, 1 for a compile error, 2 for wrong arguments.
  *
  * Example
- *   mfc main.fahr ui.fahr -o game
+ *   mfc main.mfahr ui.mfahr -o game
  */
 int main(int argc, char **argv)
 {
     /* Static because CompCert 3.18 on arm64 macOS can misalign the stack pointer while making a frame of over 2 KiB, which stops the program with a bus error. */
     static const char *paths[MAX_FILES];
     static char asm_path[4096];
+    static char *sources[MAX_FILES];
+    static char *items[MAX_FILES];
     int path_count = 0;
+    const char *proofs_path = NULL;
     const char *out_path = NULL;
     const char *mode = NULL;
     TokenList tokens;
@@ -252,6 +255,9 @@ int main(int argc, char **argv)
             to_asm = 1;
         } else if (strcmp(argv[i], "--nfb") == 0) {
             to_nfb = 1;
+        } else if (strcmp(argv[i], "--proofs") == 0 && i + 1 < argc) {
+            i = i + 1;
+            proofs_path = argv[i];
         } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             i = i + 1;
             out_path = argv[i];
@@ -270,8 +276,15 @@ int main(int argc, char **argv)
             usage = 1;
         }
     }
+    if (proofs_path != NULL && (mode != NULL || out_path != NULL || to_asm || to_nfb || path_count != 1)) {
+        usage = 1;
+    }
     if (usage || path_count == 0 || (mode != NULL && (out_path != NULL || to_asm || to_nfb)) || (to_asm && to_nfb)) {
-        fprintf(stderr, "usage: mfc files.fahr [-o FILE] [-S | --nfb] [--heap BYTES]\n       mfc --check files.fahr\n       mfc --dump files.fahr\n");
+        fprintf(stderr, "usage: mfc files.mfahr [-o FILE] [-S | --nfb] [--heap BYTES]\n       mfc --check files.mfahr\n       mfc --dump files.mfahr\n       mfc --proofs FILE.fp file.mfahr\n");
+        return 2;
+    }
+    if (proofs_path != NULL && strcmp(proofs_path, paths[0]) == 0) {
+        fprintf(stderr, "%s: this is the source file, and would be overwritten by the proofs\n", proofs_path);
         return 2;
     }
     if (out_path == NULL) {
@@ -282,15 +295,29 @@ int main(int argc, char **argv)
             fprintf(stderr, "%s: this is a source file, and would be overwritten by the output\n", out_path);
             return 2;
         }
-        lex_source(paths[i], read_file(paths[i]), &tokens);
+        /* Proof items are taken out first, and their lines left empty, so they change nothing about the program. */
+        sources[i] = read_file(paths[i]);
+        items[i] = proofs_take(paths[i], sources[i]);
+        lex_source(paths[i], sources[i], &tokens);
     }
     tree = parse_program(&tokens);
+    proofs_clauses(tree);
     if (mode != NULL && strcmp(mode, "--dump") == 0) {
         dump_node(tree);
         printf("\n");
         return 0;
     }
     check_program(tree);
+    if (proofs_path != NULL) {
+        out = fopen(proofs_path, "wb");
+        if (out == NULL) {
+            fprintf(stderr, "%s: cannot write\n", proofs_path);
+            return 1;
+        }
+        proofs_write(paths[0], items[0], sources[0], tree, out);
+        fclose(out);
+        return 0;
+    }
     if (mode != NULL) {
         return 0;
     }

@@ -1,4 +1,4 @@
-# `gc`, `ngc` (reserved)
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>gc</code>, <code>ngc</code> (reserved)</h1>
 
 *Keywords and statements.*
 

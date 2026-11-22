@@ -1,4 +1,4 @@
-# `not`, `!`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>not</code>, <code>!</code></h1>
 
 *Operators.*
 

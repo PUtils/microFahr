@@ -1,4 +1,4 @@
-# `struct`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>struct</code></h1>
 
 *Types.*
 

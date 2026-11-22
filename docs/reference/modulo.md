@@ -1,4 +1,4 @@
-# `modulo`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>modulo</code></h1>
 
 *Keyword.*
 

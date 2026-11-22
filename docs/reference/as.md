@@ -1,4 +1,4 @@
-# `as`, and casts
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>as</code>, and casts</h1>
 
 *Operators.*
 

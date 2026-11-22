@@ -1,4 +1,4 @@
-# The compiler's functions
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> The compiler's functions</h1>
 
 Generated from the documentation blocks in `src/`, by `tools/gen_internals.py`. Edit the source, not these pages.
 
@@ -9,3 +9,4 @@ Generated from the documentation blocks in `src/`, by `tools/gen_internals.py`. 
 - [`src/lex.c`](lex.md): 24 functions
 - [`src/main.c`](main.md): 4 functions
 - [`src/parse.c`](parse.md): 34 functions
+- [`src/proofs.c`](proofs.md): 40 functions

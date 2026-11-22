@@ -1143,7 +1143,7 @@ static Node *parse_item(Parser *ps)
  *   A compile error for anything that is not valid MicroFahr syntax. The first error stops the compiler.
  *
  * Example
- *   lex_source("life.fahr", text, &tokens); Node *tree = parse_program(&tokens);
+ *   lex_source("life.mfahr", text, &tokens); Node *tree = parse_program(&tokens);
  */
 Node *parse_program(const TokenList *tokens)
 {

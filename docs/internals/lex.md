@@ -1,4 +1,4 @@
-# `src/lex.c`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>src/lex.c</code></h1>
 
 The lexer: source text in, a list of tokens out.
 
@@ -87,8 +87,8 @@ reference that explains it. There is no recovery, so a program has at most one e
 
 **Example**
 
-- mf_error("a.fahr", 4, 11, "this divisor is not proved to be non-zero|test it first", NULL) prints
-- a.fahr:4:11: error: this divisor is not proved to be non-zero, then the line, a caret, the fix, and the page about division.
+- mf_error("a.mfahr", 4, 11, "this divisor is not proved to be non-zero|test it first", NULL) prints
+- a.mfahr:4:11: error: this divisor is not proved to be non-zero, then the line, a caret, the fix, and the page about division.
 
 ## `lex_fail`
 
@@ -547,7 +547,7 @@ Whitespace and comments are dropped. Each file ends with T_EOF.
 
 **Example**
 
-- lex_source("a.fahr", "i64 x = 0..3;", &tokens) gives i64, x, =, 0, .., 3, ;, and T_EOF.
+- lex_source("a.mfahr", "i64 x = 0..3;", &tokens) gives i64, x, =, 0, .., 3, ;, and T_EOF.
 
 ## `token_name`
 

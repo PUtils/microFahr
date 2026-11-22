@@ -1,4 +1,4 @@
-# `()` call and grouping
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>()</code> call and grouping</h1>
 
 *Operators.*
 

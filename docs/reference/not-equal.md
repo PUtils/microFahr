@@ -1,4 +1,4 @@
-# `!=` not equal to
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>!=</code> not equal to</h1>
 
 *Operators.*
 

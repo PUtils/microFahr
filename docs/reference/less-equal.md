@@ -1,4 +1,4 @@
-# `<=` at most
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>&lt;=</code> at most</h1>
 
 *Operators.*
 

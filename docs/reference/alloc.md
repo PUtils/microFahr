@@ -1,4 +1,4 @@
-# `alloc`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>alloc</code></h1>
 
 *Built in.*
 

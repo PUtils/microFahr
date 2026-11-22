@@ -1,4 +1,4 @@
-# Initial values
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> Initial values</h1>
 
 *Concepts.*
 

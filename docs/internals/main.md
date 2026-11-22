@@ -1,4 +1,4 @@
-# `src/main.c`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>src/main.c</code></h1>
 
 The MicroFahr compiler's entry point.
 
@@ -80,7 +80,7 @@ Runs the compiler. Every file is named together, sharing one namespace and one s
 
 - argc - the argument count
 - argv - source files, and: -o FILE to name the output, a.out by default, -S to stop at assembly, --nfb to stop at bytecode, --dump to print the
-- syntax tree, --check to only check, --heap BYTES
+- syntax tree, --check to only check, --heap BYTES, --proofs FILE to check one source file and write its proofs to FILE for the prover
 
 
 **Return value**
@@ -90,4 +90,4 @@ Runs the compiler. Every file is named together, sharing one namespace and one s
 
 **Example**
 
-- mfc main.fahr ui.fahr -o game
+- mfc main.mfahr ui.mfahr -o game

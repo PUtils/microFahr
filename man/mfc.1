@@ -3,8 +3,8 @@
 mfc \- the MicroFahr compiler
 .SH SYNOPSIS
 .B mfc
-.I file.fahr
-.RI [ file.fahr ...]
+.I file.mfahr
+.RI [ file.mfahr ...]
 .RB [ \-o
 .IR output ]
 .RB [ \-S " | " \-\-nfb ]
@@ -12,12 +12,16 @@ mfc \- the MicroFahr compiler
 .IR bytes ]
 .br
 .B mfc \-\-check
-.I file.fahr
-.RI [ file.fahr ...]
+.I file.mfahr
+.RI [ file.mfahr ...]
 .br
 .B mfc \-\-dump
-.I file.fahr
-.RI [ file.fahr ...]
+.I file.mfahr
+.RI [ file.mfahr ...]
+.br
+.B mfc \-\-proofs
+.I proofs.fp
+.I file.mfahr
 .SH DESCRIPTION
 .B mfc
 compiles MicroFahr source into an ordinary executable, which needs nothing else installed to run.
@@ -61,6 +65,20 @@ Checks the program, and writes nothing.
 .TP
 .B \-\-dump
 Prints the syntax tree.
+.TP
+.BI \-\-proofs " proofs.fp"
+Checks one source file, and writes its proofs to
+.IR proofs.fp ,
+for nanoFahr's prover: its
+.BR spec ,
+.B theorem
+and
+.B example
+items, each on its own lines, so line n of
+.I proofs.fp
+is line n of the source; a spec for each label whose value is a number; and each function inside the slice that proof/sliceScript.sml gives a meaning to, as data. Each function left out is named, with why. An item starts with its word at the start of a line, outside any braces, and ends at the next line that starts with }. A loop's invariant and decreases clauses, each starting its own line between the loop's condition and its body, are written as what they mean and the theorems that check them, which the prover proves with no proof written. Compiling leaves the items out, so they change nothing about the program.
+.B make proofs
+checks them. See docs/prover.md.
 .SH CAPABILITIES
 A program can only reach the outside world through capabilities, numbered in its
 .B host
@@ -116,7 +134,7 @@ Build and run a program:
 .PP
 .RS
 .nf
-mfc examples/life.fahr \-o life
+mfc examples/life.mfahr \-o life
 \&./life
 .fi
 .RE
@@ -125,7 +143,7 @@ Build from several files:
 .PP
 .RS
 .nf
-mfc main.fahr ui.fahr \-o game
+mfc main.mfahr ui.mfahr \-o game
 .fi
 .RE
 .PP
@@ -133,7 +151,7 @@ See the assembly:
 .PP
 .RS
 .nf
-mfc life.fahr \-S \-o life.nfahr
+mfc life.mfahr \-S \-o life.nfahr
 .fi
 .RE
 .SH NOTES

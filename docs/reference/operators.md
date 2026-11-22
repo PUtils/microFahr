@@ -1,4 +1,4 @@
-# Operator precedence
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> Operator precedence</h1>
 
 *Concepts.*
 

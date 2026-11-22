@@ -149,7 +149,7 @@ LABEL_REFUSED = [
 
 
 def run(mfc, source):
-    with tempfile.NamedTemporaryFile("w", suffix=".fahr", delete=False, encoding="utf8") as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".mfahr", delete=False, encoding="utf8") as f:
         f.write(source)
     done = subprocess.run([mfc, "--dump", f.name], capture_output=True, text=True, encoding="utf8", errors="replace")
     os.unlink(f.name)
@@ -160,10 +160,10 @@ def main():
     ok = True
     for mfc in sys.argv[1:]:
         for name in ["life", "fire"]:
-            done = subprocess.run([mfc, "--dump", os.path.join(ROOT, "examples", name + ".fahr")],
+            done = subprocess.run([mfc, "--dump", os.path.join(ROOT, "examples", name + ".mfahr")],
                                   capture_output=True, text=True)
             if done.returncode != 0 or "(program" not in done.stdout:
-                print(f"FAIL {name}.fahr does not parse: {done.stderr.strip()}")
+                print(f"FAIL {name}.mfahr does not parse: {done.stderr.strip()}")
                 ok = False
         for source, want in GROUPING:
             done = run(mfc, f"struct Node {{ i64 v; }} void f() {{ x = {source}; }}")

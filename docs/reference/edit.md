@@ -1,4 +1,4 @@
-# `edit`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>edit</code></h1>
 
 *Keywords and statements.*
 

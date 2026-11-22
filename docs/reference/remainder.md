@@ -1,4 +1,4 @@
-# `%` remainder
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>%</code> remainder</h1>
 
 *Operators.*
 

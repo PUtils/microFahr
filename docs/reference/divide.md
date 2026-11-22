@@ -1,4 +1,4 @@
-# `/` division
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>/</code> division</h1>
 
 *Operators.*
 

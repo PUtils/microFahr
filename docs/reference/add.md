@@ -1,4 +1,4 @@
-# `+` addition
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>+</code> addition</h1>
 
 *Operators.*
 

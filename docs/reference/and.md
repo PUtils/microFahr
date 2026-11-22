@@ -1,4 +1,4 @@
-# `and`, `&`
+<h1><img src="../logo/microfahr-mark.svg" alt="" height="32"> <code>and</code>, <code>&amp;</code></h1>
 
 *Operators.*
 
