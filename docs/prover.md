@@ -44,11 +44,11 @@ theorem sum_to_correct(fn(num) -> value env, int n)
 
 ## Decided
 
-**Approved by the user, 2026-11-22:** every design choice below. That covers the items' form, the `.fp` file and labels as specs;
+**Decided 2026-11-22:** every design choice below. That covers the items' form, the `.fp` file and labels as specs;
 the loop clauses and their checks; and the semantics and translation of arrays, out-of-range reads, calls, `!=`, `<=` and `>=`,
 nested loops, and the grid definitions `count` is stated with. An item starting at the start of a line and ending at the next line
 starting with `}` is a rule for microFahr only: in Fahr, contracts will be part of the grammar. Anything new in syntax or
-semantics is the user's to decide.
+semantics is a separate decision.
 
 ## How it works
 
