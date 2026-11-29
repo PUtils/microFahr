@@ -131,7 +131,7 @@ poll_event: take the next input event
 A program using 3, 4 or 5 is built with the runner that has a window, which is about 860 KB. Any other is built with the one that has none, about 36 KB.
 A program asking for any other capability is refused when it is built.
 .PP
-A web page offers the same five. Printing goes to the page; reading takes what is typed in the page's input box, which a program that asks for 2 shows before it runs; the window is a canvas, and its Stop button sends a quit event. A page sets its body's
+A web page offers the same five. Printing goes to the page; reading takes what is typed in the page's input box, which a program that asks for 2 shows before it runs; the window is a canvas, shown once a frame, and its Stop button, closing the tab or leaving the page sends a quit event. A hidden tab gets no frames, so the program waits. A page sets its body's
 .B data\-status
 to the exit status the executable would have, and
 .B data\-done

@@ -71,6 +71,11 @@ $(BUILD)/mfrun_window: host/mfrun.c host/mfrun.h host/mfwindow.c host/mfwindow.h
 	mkdir -p $(BUILD)
 	$(CLANG) -std=c11 -O2 -Wall -Wextra -DMF_WINDOW $(NFRUN_DEF) -Ihost -I$(RAYLIB)/include -o $@ $(NFRUN_S) host/mfrun.c host/mfwindow.c $(RAYLIB)/lib/libraylib.a $(RAYLIB_LIBS)
 
+# The window runner with host/mfrecord.c in place of the window, for tests/web.py: it writes frame hashes and needs no display.
+$(BUILD)/mfrun_record: host/mfrun.c host/mfrun.h host/mfrecord.c host/mfwindow.h $(NFRUN_S)
+	mkdir -p $(BUILD)
+	$(CLANG) -std=c11 -O2 -Wall -Wextra -DMF_WINDOW $(NFRUN_DEF) -Ihost -o $@ $(NFRUN_S) host/mfrun.c host/mfrecord.c
+
 # nanoFahr's own assembler and runner, which the tests compare against.
 $(BUILD)/nfas: $(NF_TOOLS)/nfas.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_file.h
 	mkdir -p $(BUILD)
@@ -106,15 +111,15 @@ $(BUILD)/mfc: $(SRC) $(HDR) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOL
 $(BUILD)/mfc_asan: $(SRC) $(HDR) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
 	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Ihost -I$(NF_TOOLS) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
 
-test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun
-	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c
+test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/mfrun_record
+	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c host/mfrecord.c
 	$(PYTHON) tests/parse.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/check.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/check_reference.py $(BUILD)/mfc
 	$(PYTHON) tools/gen_internals.py --check
 	$(PYTHON) tests/gen.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/proofs.py $(BUILD)/mfc $(BUILD)/mfc_asan
-	$(PYTHON) tests/web.py $(BUILD)/mfc
+	$(PYTHON) tests/web.py $(BUILD)/mfc $(BUILD)/mfrun_record
 
 # The proofs in the examples, checked by nanoFahr's prover: tools/proofs.py. It needs HOLDIR, and the prover, which is in nanoFahr's prover/.
 PROVER ?= $(NANOFAHR)/prover

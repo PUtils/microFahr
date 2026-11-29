@@ -2,10 +2,11 @@
 """mfc --target web, in a browser. Each program is built twice, natively and as a web page, and the page is served on localhost and
 loaded by headless Chrome. Life's page must print what the native program prints and end with its exit status; so must the others
 here: an exit status above 255 and text that is not ASCII, and a loop long enough to run in many slices. A trap and a refused
-file cannot be had from a program mfc accepts; nanoFahr's web/test/run.sh tests those on the module itself. Fire's page must open its canvas and show frames. A missing Chrome is a
+file cannot be had from a program mfc accepts; nanoFahr's web/test/run.sh tests those on the module itself. Fire's page must open its canvas and show frames, and its first FRAMES frames must be the native program's, byte for byte, by hash:
+the native side is the window runner built with host/mfrecord.c, which writes each frame's hash and needs no display. A missing Chrome is a
 failure, not a skip.
 
-usage: web.py mfc       CHROME names the browser, by default Google Chrome's usual place on macOS
+usage: web.py mfc mfrun_record       CHROME names the browser, by default Google Chrome's usual place on macOS
 """
 import html
 import http.server
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import threading
 
+FRAMES = 40
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
@@ -28,7 +30,7 @@ PROGRAMS = {
 }
 
 
-def browse(directory, budget_ms):
+def browse(directory, budget_ms, query=""):
     """Serves directory on localhost and returns the DOM headless Chrome has after budget_ms of the page's time."""
     handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=directory)  # noqa: E731
     http.server.SimpleHTTPRequestHandler.log_message = lambda *a: None
@@ -38,7 +40,7 @@ def browse(directory, budget_ms):
         with tempfile.TemporaryDirectory() as profile:
             done = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                                    f"--user-data-dir={profile}", f"--virtual-time-budget={budget_ms}", "--dump-dom",
-                                   f"http://127.0.0.1:{server.server_port}/"], capture_output=True, text=True, timeout=120)
+                                   f"http://127.0.0.1:{server.server_port}/{query}"], capture_output=True, text=True, timeout=120)
     finally:
         server.shutdown()
     return done.stdout
@@ -74,6 +76,42 @@ def compare(mfc, name, src, tmp):
     return bad
 
 
+def fire_frames(mfc, recorder, tmp):
+    """Fire's first FRAMES frames, natively and in the page, and that the page draws on the screen's clock too."""
+    src = os.path.join(ROOT, "examples", "fire.mfahr")
+    nfb = os.path.join(tmp, "fire.nfb")
+    page = os.path.join(tmp, "fire_web")
+    for args in ([src, "--nfb", "-o", nfb], [src, "--target", "web", "-o", page]):
+        done = subprocess.run([mfc, *args], capture_output=True, text=True)
+        if done.returncode != 0:
+            return [f"fire: mfc {' '.join(args[1:])}: {done.stderr[:200]}"]
+    # A program is a runner, its bytecode, the bytecode's length and the magic, as host/mfrun.h says.
+    with open(recorder, "rb") as f, open(nfb, "rb") as g:
+        code = g.read()
+        image = f.read() + code + len(code).to_bytes(8, "little") + b"MFAHRBIN"
+    native = os.path.join(tmp, "fire_record")
+    with open(native, "wb") as f:
+        f.write(image)
+    os.chmod(native, 0o755)
+    want = subprocess.run([native], capture_output=True, text=True, env=dict(os.environ, MF_FRAMES=str(FRAMES)), timeout=600)
+    want_hashes = [l.split()[2] for l in want.stderr.splitlines() if l.startswith("frame ")]
+    bad = []
+    if want.returncode != 0 or len(want_hashes) != FRAMES:
+        bad.append(f"fire natively: exit {want.returncode}, {len(want_hashes)} frames: {want.stderr[-200:]}")
+    _, attrs = page_result(browse(page, 60000, f"?frames={FRAMES}"))
+    got_hashes = attrs.get("hashes", "").split()
+    if got_hashes != want_hashes:
+        first = next((i for i in range(min(len(got_hashes), len(want_hashes))) if got_hashes[i] != want_hashes[i]), None)
+        bad.append(f"fire: {len(got_hashes)} frames in the page, {len(want_hashes)} natively, first difference at {first}")
+    if attrs.get("done") != "1" or attrs.get("status") != str(want.returncode):
+        bad.append(f"fire: the page ended {attrs.get('status')} after its quit, natively {want.returncode}")
+    dom = browse(page, 5000)
+    _, attrs = page_result(dom)
+    if re.search(r'<canvas id="screen"[^>]*hidden', dom) or int(attrs.get("frames", "0")) < 2:
+        bad.append(f"fire: on the screen's clock, the canvas did not open or show frames: {attrs}")
+    return bad
+
+
 def main():
     mfc = os.path.abspath(sys.argv[1])
     if not os.access(CHROME, os.X_OK):
@@ -87,19 +125,11 @@ def main():
             with open(src, "w") as f:
                 f.write(text)
             bad += compare(mfc, name, src, tmp)
-        fire = os.path.join(tmp, "fire_web")
-        done = subprocess.run([mfc, os.path.join(ROOT, "examples", "fire.mfahr"), "--target", "web", "-o", fire], capture_output=True, text=True)
-        if done.returncode != 0:
-            bad.append(f"fire: {done.stderr[:200]}")
-        else:
-            dom = browse(fire, 5000)
-            _, attrs = page_result(dom)
-            if re.search(r'<canvas id="screen"[^>]*hidden', dom) or int(attrs.get("frames", "0")) < 2:
-                bad.append(f"fire: the canvas did not open or show frames: {attrs}")
+        bad += fire_frames(mfc, sys.argv[2], tmp)
     if bad:
         print("FAIL web:\n  " + "\n  ".join(bad))
         return 1
-    print(f"PASS web: life and {len(PROGRAMS)} more print and end in the browser as natively; fire shows frames")
+    print(f"PASS web: life and {len(PROGRAMS)} more print and end in the browser as natively; fire's first {FRAMES} frames are the native ones")
     return 0
 
 

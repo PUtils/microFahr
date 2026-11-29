@@ -11,7 +11,9 @@
        5  hostio: poll_event: the next key, click or quit, as struct Event { i64 kind; i64 key; i64 x; i64 y; }. 1, 0, or -1.
 
      When the program ends, body's data-status is its exit status, as the native program's would be, or 125 for a refused file, 126
-     for a trap and 2 when it does not fit; data-done is set last. data-frames counts the frames shown. Browsers will not fetch a file next to a page opened from disk, so
+     for a trap and 2 when it does not fit; data-done is set last. data-frames counts the frames shown. Closing the tab or leaving the page is a quit; a hidden tab gets no frames, so a
+     window program waits. With ?frames=N in the URL, for tests, data-hashes lists the 32-bit FNV-1a hash of each of the first N frames,
+     as host/mfrecord.c writes them, the N-th is followed by a quit, and frames come without waiting for the screen. Browsers will not fetch a file next to a page opened from disk, so
      the folder is served: python3 -m http.server -d DIR, then http://localhost:8000/. -->
 <html lang="en">
 <head>
@@ -105,6 +107,9 @@
     events.push([3n, 0n, BigInt(x), BigInt(y)]);
   });
   stopButton.addEventListener("click", () => { quitAsked = true; });
+  addEventListener("pagehide", () => { quitAsked = true; });
+  const record = Number(new URLSearchParams(location.search).get("frames") || 0);
+  const hashes = [];
 
   function windowOpen(w, h) {
     if (opened || w <= 0n || h <= 0n || w > 16384n || h > 16384n) return -1n;
@@ -148,6 +153,13 @@
       if (cap === 4) {
         if (!opened || n !== width * height * 4) return -1n;
         context.putImageData(new ImageData(new Uint8ClampedArray(bytes(buf, n)), width, height), 0, 0);
+        if (frames < record) {
+          let h = 0x811c9dc5;
+          for (const b of bytes(buf, n)) h = Math.imul(h ^ b, 16777619);
+          hashes.push((h >>> 0).toString(16).padStart(8, "0"));
+          document.body.dataset.hashes = hashes.join(" ");
+          if (hashes.length === record) quitAsked = true;
+        }
         frames++;
         document.body.dataset.frames = String(frames);
         wantFrame = true;
@@ -193,7 +205,7 @@
       wantFrame = false;
       while (going && !wantFrame && performance.now() - started < 30) going = exports.nfw_run(SLICE);
       if (!going) return;
-      await new Promise((resume) => (wantFrame ? requestAnimationFrame(() => resume()) : setTimeout(resume, 0)));
+      await new Promise((resume) => (wantFrame && !record ? requestAnimationFrame(() => resume()) : setTimeout(resume, 0)));
     }
   }
 

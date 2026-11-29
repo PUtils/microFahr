@@ -2,6 +2,7 @@
 
 Generated from the documentation blocks in `src/`, by `tools/gen_internals.py`. Edit the source, not these pages.
 
+- [`host/mfrecord.c`](mfrecord.md): 4 functions
 - [`host/mfrun.c`](mfrun.md): 16 functions
 - [`host/mfwindow.c`](mfwindow.md): 5 functions
 - [`src/check.c`](check.md): 66 functions
