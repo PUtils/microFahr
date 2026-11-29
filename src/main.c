@@ -12,9 +12,14 @@ extern const unsigned long mf_runner_len;
 extern const unsigned char mf_runner[];
 extern const unsigned long mf_window_runner_len;
 extern const unsigned char mf_window_runner[];
+extern const unsigned long mf_web_runner_len;
+extern const unsigned char mf_web_runner[];
+extern const unsigned long mf_web_page_len;
+extern const unsigned char mf_web_page[];
 int nfas_main(int argc, char **argv);
 
 #define MAX_FILES 256
+#define WEB_NAME_MAX 200
 
 /* read_file
  *
@@ -95,22 +100,166 @@ static int asks_only(const uint8_t *code, const nf_image *img, const uint8_t *al
     return 1;
 }
 
+/* put_uleb
+ *
+ *   static void put_uleb(FILE *out, uint64_t v);
+ *
+ * Writes a number as WebAssembly writes one: unsigned LEB128, seven bits a byte, low first.
+ *
+ * Parameters
+ *   out - where
+ *   v   - the number
+ *
+ * Return value
+ *   None.
+ */
+static void put_uleb(FILE *out, uint64_t v)
+{
+    for (;;) {
+        int b = (int)(v & 127);
+        v = v >> 7;
+        if (v == 0) {
+            fputc(b, out);
+            return;
+        }
+        fputc(b | 128, out);
+    }
+}
+
+/* uleb_len
+ *
+ *   static uint64_t uleb_len(uint64_t v);
+ *
+ * How many bytes put_uleb writes for a number.
+ *
+ * Parameters
+ *   v - the number
+ *
+ * Return value
+ *   From 1 to 10.
+ */
+static uint64_t uleb_len(uint64_t v)
+{
+    uint64_t n = 1;
+    while (v >= 128) {
+        v = v >> 7;
+        n = n + 1;
+    }
+    return n;
+}
+
+/* web_name
+ *
+ *   static void web_name(const char *path, char *name);
+ *
+ * The name a web page and its module get: the source file's, without its directory or extension. It is used in a file name, a URL
+ * and the page's text, so it is kept to letters, digits, '-' and '_', or is "program".
+ *
+ * Parameters
+ *   path - the first source file
+ *   name - receives the name, WEB_NAME_MAX bytes of room
+ *
+ * Return value
+ *   None.
+ */
+static void web_name(const char *path, char *name)
+{
+    const char *base = strrchr(path, '/');
+    size_t n = 0;
+    base = base == NULL ? path : base + 1;
+    while (base[n] != 0 && base[n] != '.' && n + 1 < WEB_NAME_MAX) {
+        char c = base[n];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) {
+            n = 0;
+            break;
+        }
+        name[n] = c;
+        n = n + 1;
+    }
+    if (n == 0) {
+        strcpy(name, "program");
+        return;
+    }
+    name[n] = 0;
+}
+
+/* write_web
+ *
+ *   static int write_web(const char *dir, const char *name, const uint8_t *code, size_t len);
+ *
+ * Writes a program for a web page: DIR/index.html, the page with its host, and DIR/NAME.wasm, nanoFahr's web runner with the bytecode
+ * added as a custom section named "nanofahr.nfb", which a WebAssembly engine keeps and does not run.
+ *
+ * Parameters
+ *   dir  - the directory, which exists
+ *   name - the program's name, from web_name
+ *   code - the bytecode
+ *   len  - its length
+ *
+ * Return value
+ *   0 on success, 1 on failure, after saying why.
+ */
+static int write_web(const char *dir, const char *name, const uint8_t *code, size_t len)
+{
+    static char path[4400];
+    static const char section[] = "nanofahr.nfb";
+    uint64_t name_len = sizeof section - 1;
+    unsigned long i;
+    FILE *out;
+    snprintf(path, sizeof path, "%s/%s.wasm", dir, name);
+    out = fopen(path, "wb");
+    if (out == NULL) {
+        fprintf(stderr, "%s: cannot write\n", path);
+        return 1;
+    }
+    fwrite(mf_web_runner, 1, mf_web_runner_len, out);
+    fputc(0, out);
+    put_uleb(out, uleb_len(name_len) + name_len + (uint64_t)len);
+    put_uleb(out, name_len);
+    fwrite(section, 1, (size_t)name_len, out);
+    fwrite(code, 1, len, out);
+    if (fclose(out) != 0) {
+        fprintf(stderr, "%s: cannot write\n", path);
+        return 1;
+    }
+    snprintf(path, sizeof path, "%s/index.html", dir);
+    out = fopen(path, "wb");
+    if (out == NULL) {
+        fprintf(stderr, "%s: cannot write\n", path);
+        return 1;
+    }
+    for (i = 0; i < mf_web_page_len; i = i + 1) {
+        if (i + 6 <= mf_web_page_len && memcmp(mf_web_page + i, "@NAME@", 6) == 0) {
+            fputs(name, out);
+            i = i + 5;
+        } else {
+            fputc(mf_web_page[i], out);
+        }
+    }
+    if (fclose(out) != 0) {
+        fprintf(stderr, "%s: cannot write\n", path);
+        return 1;
+    }
+    return 0;
+}
+
 /* build_program
  *
- *   static int build_program(const char *asm_path, const char *out_path, int bytecode_only);
+ *   static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web);
  *
  * Takes assembly the rest of the way: assembles it, picks the runner that offers what it asks for, and writes the result, which is that runner with the bytecode
- * added. A program that does not ask for a window does not get the runner that links a graphics library.
+ * added. A program that does not ask for a window does not get the runner that links a graphics library. For a web page, the one web runner offers all five.
  *
  * Parameters
  *   asm_path      - the assembly
  *   out_path      - what to write
  *   bytecode_only - 1 to write the bytecode alone, for another host
+ *   web           - NULL, or the program's name, to write a web page into the directory out_path, with write_web
  *
  * Return value
  *   0 on success, 1 on failure, after saying why.
  */
-static int build_program(const char *asm_path, const char *out_path, int bytecode_only)
+static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web)
 {
     static char nfb_path[4200];
     uint8_t allow[16];
@@ -155,10 +304,13 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
     }
     fclose(in);
     remove(nfb_path);
-    out = fopen(out_path, "wb");
-    if (out == NULL) {
-        fprintf(stderr, "%s: cannot write\n", out_path);
-        return 1;
+    out = NULL;
+    if (web == NULL) {
+        out = fopen(out_path, "wb");
+        if (out == NULL) {
+            fprintf(stderr, "%s: cannot write\n", out_path);
+            return 1;
+        }
     }
     if (bytecode_only) {
         fwrite(code, 1, len, out);
@@ -174,8 +326,10 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
     allow[1] = 1;
     allow[2] = 1;
     if (nf_parse(code, (uint64_t)len, &lim, &img) != NF_FILE_OK) {
-        fclose(out);
-        remove(out_path);
+        if (out != NULL) {
+            fclose(out);
+            remove(out_path);
+        }
         fprintf(stderr, "%s: the assembler produced a file the loader refuses, which is a bug in this compiler\n", out_path);
         return 1;
     }
@@ -185,11 +339,16 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
         allow[5] = 1;
         window = 1;
         if (!asks_only(code, &img, allow)) {
-            fclose(out);
-            remove(out_path);
+            if (out != NULL) {
+                fclose(out);
+                remove(out_path);
+            }
             fprintf(stderr, "%s: this program asks for a capability the built-in hosts do not offer. They offer 1, print, 2, reading stdin, 3, window_open, 4, window_show, and 5, poll_event. Use --nfb to build for another host.\n", out_path);
             return 1;
         }
+    }
+    if (web != NULL) {
+        return write_web(out_path, web, code, len);
     }
     if (window) {
         fwrite(mf_window_runner, 1, mf_window_runner_len, out);
@@ -218,13 +377,15 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
  * Parameters
  *   argc - the argument count
  *   argv - source files, and: -o FILE to name the output, a.out by default, -S to stop at assembly, --nfb to stop at bytecode, --dump to print the
- *          syntax tree, --check to only check, --heap BYTES, --proofs FILE to check one source file and write its proofs to FILE for the prover
+ *          syntax tree, --check to only check, --heap BYTES, --proofs FILE to check one source file and write its proofs to FILE for the prover,
+ *          --target web to write a web page instead, into the directory -o names, web by default
  *
  * Return value
  *   0 on success, 1 for a compile error, 2 for wrong arguments.
  *
  * Example
  *   mfc main.mfahr ui.mfahr -o game
+ *   mfc life.mfahr --target web -o out
  */
 int main(int argc, char **argv)
 {
@@ -233,6 +394,7 @@ int main(int argc, char **argv)
     static char asm_path[4096];
     static char *sources[MAX_FILES];
     static char *items[MAX_FILES];
+    static char name[WEB_NAME_MAX];
     int path_count = 0;
     const char *proofs_path = NULL;
     const char *out_path = NULL;
@@ -244,6 +406,7 @@ int main(int argc, char **argv)
     int usage = 0;
     int to_asm = 0;
     int to_nfb = 0;
+    int to_web = 0;
     int r;
     FILE *out;
     tokens.items = NULL;
@@ -255,6 +418,15 @@ int main(int argc, char **argv)
             to_asm = 1;
         } else if (strcmp(argv[i], "--nfb") == 0) {
             to_nfb = 1;
+        } else if (strcmp(argv[i], "--target") == 0 && i + 1 < argc) {
+            i = i + 1;
+            if (strcmp(argv[i], "web") == 0) {
+                to_web = 1;
+            } else if (strcmp(argv[i], "native") == 0) {
+                to_web = 0;
+            } else {
+                usage = 1;
+            }
         } else if (strcmp(argv[i], "--proofs") == 0 && i + 1 < argc) {
             i = i + 1;
             proofs_path = argv[i];
@@ -279,8 +451,11 @@ int main(int argc, char **argv)
     if (proofs_path != NULL && (mode != NULL || out_path != NULL || to_asm || to_nfb || path_count != 1)) {
         usage = 1;
     }
+    if (to_web && (proofs_path != NULL || mode != NULL || to_asm || to_nfb)) {
+        usage = 1;
+    }
     if (usage || path_count == 0 || (mode != NULL && (out_path != NULL || to_asm || to_nfb)) || (to_asm && to_nfb)) {
-        fprintf(stderr, "usage: mfc files.mfahr [-o FILE] [-S | --nfb] [--heap BYTES]\n       mfc --check files.mfahr\n       mfc --dump files.mfahr\n       mfc --proofs FILE.fp file.mfahr\n");
+        fprintf(stderr, "usage: mfc files.mfahr [-o FILE] [-S | --nfb] [--heap BYTES]\n       mfc files.mfahr --target web [-o DIR] [--heap BYTES]\n       mfc --check files.mfahr\n       mfc --dump files.mfahr\n       mfc --proofs FILE.fp file.mfahr\n");
         return 2;
     }
     if (proofs_path != NULL && strcmp(proofs_path, paths[0]) == 0) {
@@ -288,7 +463,7 @@ int main(int argc, char **argv)
         return 2;
     }
     if (out_path == NULL) {
-        out_path = to_asm ? "a.nfahr" : to_nfb ? "a.nfb" : "a.out";
+        out_path = to_web ? "web" : to_asm ? "a.nfahr" : to_nfb ? "a.nfb" : "a.out";
     }
     for (i = 0; i < path_count; i = i + 1) {
         if (mode == NULL && strcmp(paths[i], out_path) == 0) {
@@ -321,7 +496,15 @@ int main(int argc, char **argv)
     if (mode != NULL) {
         return 0;
     }
-    if (to_asm) {
+    if (to_web) {
+        /* The directory may be there already: what is written replaces index.html and NAME.wasm in it, and nothing else. */
+        web_name(paths[0], name);
+        if (mkdir(out_path, 0755) != 0 && errno != EEXIST) {
+            fprintf(stderr, "%s: cannot make the directory: %s\n", out_path, strerror(errno));
+            return 1;
+        }
+        snprintf(asm_path, sizeof asm_path, "%s/%s.nfahr", out_path, name);
+    } else if (to_asm) {
         snprintf(asm_path, sizeof asm_path, "%s", out_path);
     } else {
         snprintf(asm_path, sizeof asm_path, "%s.nfahr", out_path);
@@ -336,7 +519,7 @@ int main(int argc, char **argv)
     if (to_asm) {
         return 0;
     }
-    r = build_program(asm_path, out_path, to_nfb);
+    r = build_program(asm_path, out_path, to_nfb, to_web ? name : NULL);
     remove(asm_path);
     return r;
 }

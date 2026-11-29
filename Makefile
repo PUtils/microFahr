@@ -5,6 +5,9 @@
 # when nanoFahr has built it. Otherwise cake, from CAKE, compiles the same Pancake, as nanoFahr's tests do. host/mfrun.c is its C side,
 # in place of nanoFahr's hol/vm/rt/nfrt.c, and is built with clang, as the compiled code is assembled. clang also builds the window's
 # host code, as raylib cannot go through CompCert, and a sanitizer build of the tests, as CompCert has no sanitizers. That one never ships.
+#
+# For mfc --target web, mfc also carries nanoFahr's web runner, web/nfweb.c around the C VM in web/nf_vm.c, built as WebAssembly with no
+# C library, and the page in host/web/page.html. That VM is not proved: nanoFahr's web/README.md says how it is tested.
 
 CCOMP  ?= ccomp
 CLANG  ?= clang
@@ -13,7 +16,8 @@ BUILD   = build
 SRC     = src/main.c src/lex.c src/parse.c src/check.c src/gen.c src/proofs.c
 HDR     = src/lex.h src/ast.h host/mfrun.h
 
-# mfc carries nanoFahr's assembler, tools/nfas.c, and its runner inside itself. Tested against nanoFahr's main at 36337e9.
+# mfc carries nanoFahr's assembler, tools/nfas.c, and its runner inside itself. Tested against nanoFahr's main at 36337e9; --target web
+# needs nanoFahr's web/ as well.
 NANOFAHR ?= ../nanoFahr
 NF_TOOLS  = $(NANOFAHR)/tools
 NF_VMDIR  = $(NANOFAHR)/hol/vm
@@ -31,6 +35,11 @@ NFRUN_S   = $(BUILD)/nfrun_cake.S
 NF_TOP    = 536870912
 NFRUN_DEF = -DMF_TOP_BYTES=$(NF_TOP)ULL
 endif
+
+# A clang with the WebAssembly target and linker, for the web runner: emscripten's has both.
+WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
+NF_WEB   = $(NANOFAHR)/web
+WEB_SRC  = $(NF_WEB)/nfweb.c $(NF_WEB)/nf_vm.c $(NF_WEB)/nf_sqrt.c $(NF_TOOLS)/nf_file.c
 
 # Linked statically, so a built program needs nothing installed.
 RAYLIB      ?= /opt/homebrew
@@ -71,10 +80,20 @@ $(BUILD)/nfrun: $(NFRUN_S) $(NF_VMDIR)/rt/nfrt.c
 	mkdir -p $(BUILD)
 	$(CLANG) -std=c11 -O2 -o $@ $(NFRUN_S) $(NF_VMDIR)/rt/nfrt.c
 
-$(BUILD)/runner_data.o: $(BUILD)/mfrun $(BUILD)/mfrun_window tools/embed.py
+# No C library: the module imports only the page's three host functions, which host/web/page.html gives it.
+$(BUILD)/nfweb.wasm: $(WEB_SRC) $(NF_WEB)/nf_vm.h $(NF_TOOLS)/nf_file.h
+	mkdir -p $(BUILD)
+	"$(WASM_CC)" --target=wasm32 -std=c11 -O2 -ffp-contract=off -ffreestanding -nostdlib -Wall -Wextra -Werror -I$(NF_WEB) -I$(NF_TOOLS) \
+	  -Wl,--no-entry -Wl,--export-memory -Wl,--strip-all -o $@ $(WEB_SRC)
+
+$(BUILD)/runner_data.o: $(BUILD)/mfrun $(BUILD)/mfrun_window $(BUILD)/nfweb.wasm host/web/page.html tools/embed.py
 	$(PYTHON) tools/embed.py $(BUILD)/mfrun mf_runner $(BUILD)/runner_data.c
 	$(PYTHON) tools/embed.py $(BUILD)/mfrun_window mf_window_runner $(BUILD)/window_data.c
 	cat $(BUILD)/window_data.c >> $(BUILD)/runner_data.c
+	$(PYTHON) tools/embed.py $(BUILD)/nfweb.wasm mf_web_runner $(BUILD)/web_data.c
+	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
+	$(PYTHON) tools/embed.py host/web/page.html mf_web_page $(BUILD)/web_data.c
+	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
 	$(CCOMP) -c -o $@ $(BUILD)/runner_data.c
 
 $(BUILD)/nfas_lib.c: $(NF_TOOLS)/nfas.c
@@ -95,6 +114,7 @@ test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun
 	$(PYTHON) tools/gen_internals.py --check
 	$(PYTHON) tests/gen.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/proofs.py $(BUILD)/mfc $(BUILD)/mfc_asan
+	$(PYTHON) tests/web.py $(BUILD)/mfc
 
 # The proofs in the examples, checked by nanoFahr's prover: tools/proofs.py. It needs HOLDIR, and the prover, which is in nanoFahr's prover/.
 PROVER ?= $(NANOFAHR)/prover

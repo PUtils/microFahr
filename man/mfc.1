@@ -11,6 +11,15 @@ mfc \- the MicroFahr compiler
 .RB [ \-\-heap
 .IR bytes ]
 .br
+.B mfc
+.I file.mfahr
+.RI [ file.mfahr ...]
+.B \-\-target web
+.RB [ \-o
+.IR directory ]
+.RB [ \-\-heap
+.IR bytes ]
+.br
 .B mfc \-\-check
 .I file.mfahr
 .RI [ file.mfahr ...]
@@ -46,6 +55,26 @@ or
 .B a.nfb
 with
 .BR \-\-nfb .
+.TP
+.BI \-\-target " target"
+.B native
+builds an executable, as without it.
+.B web
+builds a web page instead, into the directory that
+.B \-o
+names, by default
+.BR web ,
+which is made if it is not there:
+.B index.html
+and
+.IR name .wasm,
+where
+.I name
+is the first source file's, without its extension. The page runs the program in the browser and answers its host calls there. A browser will not load the
+.B .wasm
+file next to a page opened from disk, so the directory is served, for example with
+.BR "python3 \-m http.server \-d" " directory" .
+The machine in the page is not the proved one: see NOTES.
 .TP
 .B \-S
 Stops at nanoFahr assembly.
@@ -101,6 +130,12 @@ poll_event: take the next input event
 .PP
 A program using 3, 4 or 5 is built with the runner that has a window, which is about 860 KB. Any other is built with the one that has none, about 36 KB.
 A program asking for any other capability is refused when it is built.
+.PP
+A web page offers the same five. Printing goes to the page; reading takes what is typed in the page's input box, which a program that asks for 2 shows before it runs; the window is a canvas, and its Stop button sends a quit event. A page sets its body's
+.B data\-status
+to the exit status the executable would have, and
+.B data\-done
+once the program has ended.
 .SH EXIT STATUS
 .B mfc
 exits with:
@@ -147,6 +182,15 @@ mfc main.mfahr ui.mfahr \-o game
 .fi
 .RE
 .PP
+Build a web page, and serve it at http://localhost:8000/:
+.PP
+.RS
+.nf
+mfc examples/life.mfahr \-\-target web \-o out
+python3 \-m http.server \-d out
+.fi
+.RE
+.PP
 See the assembly:
 .PP
 .RS
@@ -156,6 +200,8 @@ mfc life.mfahr \-S \-o life.nfahr
 .RE
 .SH NOTES
 The machine the program runs on, nanoFahr's loader and VM, is proved in HOL4; only the runner's C side, which reads the bytecode and answers host calls, is not. The compiler is not yet: it is tested, so a bug in it can make a wrong program, though not one that escapes the sandbox.
+.PP
+A web page is different. CakeML, which compiles the proved machine, has no WebAssembly backend, so the page runs nanoFahr's VM in C, compiled to WebAssembly. It is not proved: it is tested against the proved machine on every conformance vector and on whole files. The sandbox in a page rests on that C, and on the browser's own WebAssembly sandbox around it.
 .PP
 The language is documented in
 .B docs/reference

@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""mfc --target web, in a browser. Each program is built twice, natively and as a web page, and the page is served on localhost and
+loaded by headless Chrome. Life's page must print what the native program prints and end with its exit status; so must the others
+here: an exit status above 255 and text that is not ASCII, and a loop long enough to run in many slices. A trap and a refused
+file cannot be had from a program mfc accepts; nanoFahr's web/test/run.sh tests those on the module itself. Fire's page must open its canvas and show frames. A missing Chrome is a
+failure, not a skip.
+
+usage: web.py mfc       CHROME names the browser, by default Google Chrome's usual place on macOS
+"""
+import html
+import http.server
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+
+PROGRAMS = {
+    "status": 'host void print(read u8[] text) = 1;\n'
+              'i64 main() { u8[6] t = 0; t[0] = \'h\'; t[1] = \'i\'; t[2] = \' \'; t[3] = 195; t[4] = 169; t[5] = \'\\n\'; print(t); ret 300; }\n',
+    "long": 'host void print(read u8[] text) = 1;\n'
+            'i64 main() { u8[3] t = 0; t[0] = \'g\'; t[1] = \'o\'; t[2] = \'\\n\'; print(t); i64 s = 0;\n'
+            '  for (i64 i = 0; i < 3000000; i++) { s = (s * 31 + i) % 1000003; }\n  print(t); ret s % 256; }\n',
+}
+
+
+def browse(directory, budget_ms):
+    """Serves directory on localhost and returns the DOM headless Chrome has after budget_ms of the page's time."""
+    handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=directory)  # noqa: E731
+    http.server.SimpleHTTPRequestHandler.log_message = lambda *a: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with tempfile.TemporaryDirectory() as profile:
+            done = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                                   f"--user-data-dir={profile}", f"--virtual-time-budget={budget_ms}", "--dump-dom",
+                                   f"http://127.0.0.1:{server.server_port}/"], capture_output=True, text=True, timeout=120)
+    finally:
+        server.shutdown()
+    return done.stdout
+
+
+def page_result(dom):
+    """What the page printed, and the body's data attributes."""
+    out = re.search(r'<pre id="out">(.*?)</pre>', dom, re.S)
+    body = re.search(r"<body([^>]*)>", dom)
+    attrs = dict(re.findall(r'data-(\w+)="([^"]*)"', body.group(1))) if body else {}
+    return (html.unescape(out.group(1)) if out else None), attrs
+
+
+def compare(mfc, name, src, tmp):
+    native = os.path.join(tmp, name)
+    page = os.path.join(tmp, name + "_web")
+    for args in ([src, "-o", native], [src, "--target", "web", "-o", page]):
+        done = subprocess.run([mfc, *args], capture_output=True, text=True)
+        if done.returncode != 0:
+            return [f"{name}: mfc {' '.join(args[1:])}: {done.stderr[:200]}"]
+    base = os.path.splitext(os.path.basename(src))[0]
+    if sorted(os.listdir(page)) != sorted(["index.html", base + ".wasm"]):
+        return [f"{name}: the web build wrote {sorted(os.listdir(page))}"]
+    want = subprocess.run([native], capture_output=True)
+    got, attrs = page_result(browse(page, 20000))
+    bad = []
+    if attrs.get("done") != "1":
+        bad.append(f"{name}: the page did not finish: {attrs}")
+    if got != want.stdout.decode("utf-8", "replace"):
+        bad.append(f"{name}: the page printed {got!r:.200}, natively {want.stdout!r:.200}")
+    if attrs.get("status") != str(want.returncode):
+        bad.append(f"{name}: the page ended with status {attrs.get('status')}, natively {want.returncode}")
+    return bad
+
+
+def main():
+    mfc = os.path.abspath(sys.argv[1])
+    if not os.access(CHROME, os.X_OK):
+        print(f"FAIL web: no browser at {CHROME}; set CHROME")
+        return 1
+    bad = []
+    with tempfile.TemporaryDirectory() as tmp:
+        bad += compare(mfc, "life", os.path.join(ROOT, "examples", "life.mfahr"), tmp)
+        for name, text in PROGRAMS.items():
+            src = os.path.join(tmp, name + ".mfahr")
+            with open(src, "w") as f:
+                f.write(text)
+            bad += compare(mfc, name, src, tmp)
+        fire = os.path.join(tmp, "fire_web")
+        done = subprocess.run([mfc, os.path.join(ROOT, "examples", "fire.mfahr"), "--target", "web", "-o", fire], capture_output=True, text=True)
+        if done.returncode != 0:
+            bad.append(f"fire: {done.stderr[:200]}")
+        else:
+            dom = browse(fire, 5000)
+            _, attrs = page_result(dom)
+            if re.search(r'<canvas id="screen"[^>]*hidden', dom) or int(attrs.get("frames", "0")) < 2:
+                bad.append(f"fire: the canvas did not open or show frames: {attrs}")
+    if bad:
+        print("FAIL web:\n  " + "\n  ".join(bad))
+        return 1
+    print(f"PASS web: life and {len(PROGRAMS)} more print and end in the browser as natively; fire shows frames")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
