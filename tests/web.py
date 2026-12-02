@@ -12,6 +12,7 @@ import html
 import http.server
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,6 +106,15 @@ def fire_frames(mfc, recorder, tmp):
         bad.append(f"fire: {len(got_hashes)} frames in the page, {len(want_hashes)} natively, first difference at {first}")
     if attrs.get("done") != "1" or attrs.get("status") != str(want.returncode):
         bad.append(f"fire: the page ended {attrs.get('status')} after its quit, natively {want.returncode}")
+    # Leaving the page: the program must have had its quit and ended before the pagehide handler returns, as nothing runs after it.
+    leave = os.path.join(tmp, "fire_leave")
+    shutil.copytree(page, leave)
+    with open(os.path.join(leave, "index.html"), "a") as f:
+        f.write('<script>setTimeout(() => { const b = document.body.dataset; b.before = b.done || "0"; dispatchEvent(new Event("pagehide")); '
+                'b.left = b.done || "0"; }, 2000);</script>')
+    _, attrs = page_result(browse(leave, 5000))
+    if (attrs.get("before"), attrs.get("left"), attrs.get("status")) != ("0", "1", "0"):
+        bad.append(f"fire: leaving the page did not end the program with its quit: {attrs}")
     dom = browse(page, 5000)
     _, attrs = page_result(dom)
     if re.search(r'<canvas id="screen"[^>]*hidden', dom) or int(attrs.get("frames", "0")) < 2:
