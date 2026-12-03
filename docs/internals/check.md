@@ -731,6 +731,26 @@ run many times, and either branch of an if may run, so what they write cannot be
 
 - None.
 
+## `forget_effects`
+
+```c
+static void forget_effects(Checker *c, const Node *code);
+```
+
+Forgets what is proved about everything that running some code once could have changed: what it assigns or lends to edit, and, if it calls
+anything, the globals and pointers.
+
+
+**Parameters**
+
+- c    - the checker
+- code - an expression, or a block. Its own node counts too
+
+
+**Return value**
+
+- None.
+
 ## `ends_flow`
 
 ```c
@@ -797,7 +817,8 @@ static void learn(Checker *c, Node *cond, int sense);
 ```
 
 Learns what a condition being true or false says about variables. This is what makes a test written out in a program count as
-a proof.
+a proof. A part that calls something teaches nothing, since the call could change what was compared, and it ends what the parts before
+it taught about anything it could change: after g < 4 and f(), g may be anything.
 
 
 **Parameters**

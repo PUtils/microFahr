@@ -25,6 +25,11 @@ ACCEPTED = [
     "global { u8[8] a; }\nvoid g(i64 x) { }\nvoid f() { for (i64 i = 0; i < 8; i++) { g(i); a[i] = 1; } }",
     "void f(read u8[] s) { for (i64 i = 0; i < s.len; i++) { u8 c = s[i]; } }",
     # Proof from tests.
+    "global { i64 in 0..1000 g; u8[4] a; }\nbool f() { g = 900; ret true; }\nvoid h() { if (f() and g < 4) { a[g] = 1; } }",
+    "global { u8[4] a; }\nvoid f(i64 in 0..1000 n) { if (n > 3) { ret; } else { a[n] = 1; } a[n] = 2; }",
+    "global { u8[4] a; }\nvoid f(i64 in 0..1000 n) { i64 in 0..1000 i = n; if (i > 3) { ret; } else { i = 2; } a[i] = 1; }",
+    "global { u8[4] a; }\nvoid f(i64 in 0..1000 n) { if (n < 4) { a[n] = 1; } else { ret; } a[n] = 2; }",
+    "global { u8[4] a; }\nvoid f(i64 in 0..1000 n) { i64 x; if (n < 4) { ret; } else { x = 1; } i64 y = x; }",
     "global { u8[8] a; }\nvoid f(i64 i) { if (i is Undefined) { ret; } if (i in 0..8) { a[i] = 1; } }",
     "global { u8[8] a; }\nvoid f(i64 i) { if (i is Undefined) { ret; } if (i >= 0 and i < 8) { a[i] = 1; } }",
     "global { u8[8] a; }\nvoid f(i64 i) { if (i is Undefined) { ret; } if (i < 0 or i >= 8) { ret; } a[i] = 1; }",
@@ -130,6 +135,20 @@ ACCEPTED = [
 
 # (a program, text the error must contain)
 REFUSED = [
+    # What a call or a branch changes is not proved any more.
+    ("global { i64 g; u8[4] a; }\nvoid f() { g = 2; }\nvoid h() { a[g] = 1; }", "could be Undefined"),
+    ("global { i64 in 0..1000 g; u8[4] a; }\nvoid f() { g = 2; }\nvoid h() { a[g] = 1; }", "not proved to be inside"),
+    ("global { i64 g; u8[4] a; }\nvoid f() { g = 2; }\nvoid h(u8 n) { if (g < 3) { a[n] = 1; } }", "could be Undefined"),
+    ("global { i64 in 0..1000 g; u8[4] a; }\nbool f() { g = 900; ret true; }\nvoid h() { if (g < 4 and f()) { a[g] = 1; } }", "not proved to be inside"),
+    ("global { i64 in 0..1000 g; u8[4] a; }\nbool f() { g = 900; ret true; }\nvoid h() { if (g < 4 and not f()) { a[g] = 1; } }", "not proved to be inside"),
+    ("global { i64 in 0..1000 g; u8[4] a; }\nbool f() { g = 900; ret true; }\nvoid h() { if (g < 4 and (f() or g == 1)) { a[g] = 1; } }", "not proved to be inside"),
+    ("global { i64 in 0..1000 g; u8[4] a; }\nbool f() { g = 900; ret true; }\nvoid h() { if (g >= 4 or f()) { ret; } a[g] = 1; }", "not proved to be inside"),
+    ("global { i64 in 0..1000 g; u8[4] a; }\nbool f() { g = 900; ret true; }\nvoid h() { while (g < 4 and f()) { a[g] = 1; } }", "not proved to be inside"),
+    ("global { i64 in 0..1000 g; u8[4] a; }\nbool f() { g = 900; ret true; }\nvoid h() { if (g < 4) { bool t = true and f(); a[g] = 1; } }", "not proved to be inside"),
+    ("global { i64 in 0..1000 g; u8[4] a; }\ni64 in 0..9 f() { g = 900; ret 4; }\nvoid h() { if (g < f()) { a[g] = 1; } }", "not proved to be inside"),
+    ("global { u8[4] a; }\nbool f(edit i64 in 0..1000 n) { n = 900; ret true; }\nvoid h() { i64 in 0..1000 i = 2; if (i < 4 and f(i)) { a[i] = 1; } }", "not proved to be inside"),
+    ("global { u8[4] a; }\nvoid f(i64 in 0..1000 n) { i64 in 0..1000 i = n; if (i > 3) { ret; } else { i = 900; } a[i] = 1; }", "not proved to be inside"),
+    ("global { u8[4] a; }\nvoid f(i64 in 0..1000 n) { i64 in 0..1000 i = n; if (i < 4) { i = 900; } else { ret; } a[i] = 1; }", "not proved to be inside"),
     # Indexes have to be proved.
     ("global { u8[8] a; }\nvoid f() { a[8] = 1; }", "not proved to be inside"),
     ("global { u8[8] a; }\nvoid f() { a[0 - 1] = 1; }", "not proved to be inside"),

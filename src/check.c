@@ -1196,6 +1196,33 @@ static void forget_written(Checker *c, const Node *code)
     }
 }
 
+/* forget_effects
+ *
+ *   static void forget_effects(Checker *c, const Node *code);
+ *
+ * Forgets what is proved about everything that running some code once could have changed: what it assigns or lends to edit, and, if it calls
+ * anything, the globals and pointers.
+ *
+ * Parameters
+ *   c    - the checker
+ *   code - an expression, or a block. Its own node counts too
+ *
+ * Return value
+ *   None.
+ */
+static void forget_effects(Checker *c, const Node *code)
+{
+    int i;
+    for (i = 0; i < c->var_count; i = i + 1) {
+        if (writes_var(c, code, c->vars[i].name)) {
+            forget_var(&c->vars[i]);
+        }
+    }
+    if (has_call(code)) {
+        after_call(c);
+    }
+}
+
 /* ends_flow
  *
  *   static int ends_flow(const Node *n);
@@ -1311,7 +1338,8 @@ static void learn_compare(Checker *c, const char *op, const Node *name, Node *ot
  *   static void learn(Checker *c, Node *cond, int sense);
  *
  * Learns what a condition being true or false says about variables. This is what makes a test written out in a program count as
- * a proof.
+ * a proof. A part that calls something teaches nothing, since the call could change what was compared, and it ends what the parts before
+ * it taught about anything it could change: after g < 4 and f(), g may be anything.
  *
  * Parameters
  *   c     - the checker
@@ -1328,6 +1356,14 @@ static void learn(Checker *c, Node *cond, int sense)
 {
     if (cond->kind == N_UNARY && strcmp(cond->text, "not") == 0) {
         learn(c, cond->a, !sense);
+    } else if (cond->kind == N_BINARY && (strcmp(cond->text, "and") == 0 || strcmp(cond->text, "&") == 0) && sense) {
+        learn(c, cond->a, 1);
+        learn(c, cond->b, 1);
+    } else if (cond->kind == N_BINARY && (strcmp(cond->text, "or") == 0 || strcmp(cond->text, "|") == 0) && !sense) {
+        learn(c, cond->a, 0);
+        learn(c, cond->b, 0);
+    } else if (has_call(cond)) {
+        forget_effects(c, cond);
     } else if (cond->kind == N_IS_UNDEFINED) {
         if (!sense && cond->a->kind == N_NAME) {
             Var *v = find_var(c, cond->a->text);
@@ -1348,28 +1384,15 @@ static void learn(Checker *c, Node *cond, int sense)
             learn_compare(c, "<", cond->a, cond->c);
         }
     } else if (cond->kind == N_BINARY) {
-        const char *op = cond->text;
-        if (strcmp(op, "and") == 0 || strcmp(op, "&") == 0) {
-            if (sense) {
-                learn(c, cond->a, 1);
-                learn(c, cond->b, 1);
-            }
-        } else if (strcmp(op, "or") == 0 || strcmp(op, "|") == 0) {
-            if (!sense) {
-                learn(c, cond->a, 0);
-                learn(c, cond->b, 0);
-            }
-        } else {
-            static const char *const FLIP[][4] = {
-                {"<", ">=", ">", "<="}, {"<=", ">", ">=", "<"}, {">", "<=", "<", ">="}, {">=", "<", "<=", ">"},
-                {"==", "!=", "==", "!="}, {"!=", "==", "!=", "=="},
-            };
-            size_t i;
-            for (i = 0; i < sizeof(FLIP) / sizeof(FLIP[0]); i = i + 1) {
-                if (strcmp(op, FLIP[i][0]) == 0) {
-                    learn_compare(c, sense ? FLIP[i][0] : FLIP[i][1], cond->a, cond->b);
-                    learn_compare(c, sense ? FLIP[i][2] : FLIP[i][3], cond->b, cond->a);
-                }
+        static const char *const FLIP[][4] = {
+            {"<", ">=", ">", "<="}, {"<=", ">", ">=", "<"}, {">", "<=", "<", ">="}, {">=", "<", "<=", ">"},
+            {"==", "!=", "==", "!="}, {"!=", "==", "!=", "=="},
+        };
+        size_t i;
+        for (i = 0; i < sizeof(FLIP) / sizeof(FLIP[0]); i = i + 1) {
+            if (strcmp(cond->text, FLIP[i][0]) == 0) {
+                learn_compare(c, sense ? FLIP[i][0] : FLIP[i][1], cond->a, cond->b);
+                learn_compare(c, sense ? FLIP[i][2] : FLIP[i][3], cond->b, cond->a);
             }
         }
     }
@@ -1780,7 +1803,9 @@ static void check_binary(Checker *c, Node *n, Value *out)
         memcpy(saved, c->vars, (size_t)count * sizeof(Var));
         learn(c, n->a, is_and);
         check_expr(c, n->b, &b);
+        /* What the first side taught held only for the second, but what the second side's calls changed stays changed. */
         memcpy(c->vars, saved, (size_t)count * sizeof(Var));
+        forget_effects(c, n->b);
         if (b.type->kind != TY_BOOL) {
             err(c, n->b, "and and or need bool, not", type_name(b.type));
         }
@@ -2426,24 +2451,36 @@ static void check_if(Checker *c, Node *n)
     if (n->c != NULL) {
         learn(c, n->a, 0);
         check_statement(c, n->c);
+        if (ends_flow(n->b)) {
+            /* Only the else goes on from here, so what is known at its end is what is known now. */
+            for (i = 0; i < count; i = i + 1) {
+                c->vars[i].has_value = c->vars[i].has_value || ends_flow(n->c);
+            }
+            free(then_vals);
+            free(else_vals);
+            free(saved);
+            return;
+        }
         for (i = 0; i < count; i = i + 1) {
             else_vals[i] = c->vars[i].has_value || ends_flow(n->c);
         }
         memcpy(c->vars, saved, (size_t)count * sizeof(Var));
     }
-    forget_written(c, n);
+    /* The condition is learnt before anything the branch that goes on may have changed is forgotten. */
+    if (ends_flow(n->b)) {
+        learn(c, n->a, 0);
+    } else if (ends_flow(n->c)) {
+        learn(c, n->a, 1);
+        forget_effects(c, n->b);
+    } else {
+        forget_written(c, n);
+    }
     /* A variable has a value afterwards only if every way past the if gave it one. */
     for (i = 0; i < count; i = i + 1) {
         c->vars[i].has_value = saved[i].has_value || (then_vals[i] && else_vals[i]);
     }
     free(then_vals);
     free(else_vals);
-    if (ends_flow(n->b)) {
-        learn(c, n->a, 0);
-    }
-    if (ends_flow(n->c)) {
-        learn(c, n->a, 1);
-    }
     free(saved);
 }
 
@@ -2768,6 +2805,8 @@ static void check_function(Checker *c, Node *f)
     c->function = f;
     c->return_type = f->a->type;
     c->loop_depth = 0;
+    /* Anything may have run before this function, so nothing is known about the globals. */
+    after_call(c);
     for (p = f->b; p != NULL; p = p->next) {
         Var *v = add_var(c, p, p->text, p->type);
         forget_var(v);
