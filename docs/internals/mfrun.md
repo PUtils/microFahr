@@ -278,7 +278,7 @@ Reads this executable into memory, where the program is.
 static uint64_t heap_bytes(void);
 ```
 
-How much heap nfrun.pnk gets: room for the allow table, the bytecode, the capability table, the I/O buffers and the program's memory,
+How much heap nfrun.pnk gets: room for the allow table, the bytecode, the fast interpreter's table, the capability table, the I/O buffers and the program's memory,
 as the header asks, and some to spare. The header is only read to size the heap. nfrun.pnk checks it, and asks for no more than it is given.
 
 

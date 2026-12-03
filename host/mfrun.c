@@ -463,7 +463,7 @@ static uint8_t *read_self(const char *argv0, uint64_t *len)
  *
  *   static uint64_t heap_bytes(void);
  *
- * How much heap nfrun.pnk gets: room for the allow table, the bytecode, the capability table, the I/O buffers and the program's memory,
+ * How much heap nfrun.pnk gets: room for the allow table, the bytecode, the fast interpreter's table, the capability table, the I/O buffers and the program's memory,
  * as the header asks, and some to spare. The header is only read to size the heap. nfrun.pnk checks it, and asks for no more than it is given.
  *
  * Parameters
@@ -474,7 +474,7 @@ static uint8_t *read_self(const char *argv0, uint64_t *len)
  */
 static uint64_t heap_bytes(void)
 {
-    uint64_t need = 16 * MIB + file_len;
+    uint64_t need = 16 * MIB + 3 * file_len; /* The table for the fast interpreter is twice the code. */
     if (file_len >= 56) {
         uint64_t mem = get64(file + 16);
         uint64_t io = get64(file + 24);

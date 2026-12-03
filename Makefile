@@ -58,7 +58,7 @@ install: $(BUILD)/mfc
 	cp $(BUILD)/mfc $(DESTDIR)$(PREFIX)/bin/mfc
 	cp man/mfc.1 $(DESTDIR)$(PREFIX)/share/man/man1/mfc.1
 
-$(BUILD)/nfrun_cake.S: $(NF_VMDIR)/vm.pnk $(NF_VMDIR)/float.pnk $(NF_VMDIR)/nfrun.pnk
+$(BUILD)/nfrun_cake.S: $(NF_VMDIR)/vm.pnk $(NF_VMDIR)/float.pnk $(NF_VMDIR)/fast.pnk $(NF_VMDIR)/nfrun.pnk
 	mkdir -p $(BUILD)
 	cat $^ | sed 's/TOPADDR/(@base + $(NF_TOP))/' > $(BUILD)/nfrun_all.pnk
 	"$(CAKE)/cake" --pancake --target=arm8 < $(BUILD)/nfrun_all.pnk > $@
