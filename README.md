@@ -18,6 +18,9 @@ the proved machine; nanoFahr's TRUST.md says what that leaves, and its `docs/des
 **On Plan 9:** `plan9/` builds `mfrun` for 9front with its own compilers. It runs bytecode from `mfc --nfb` and puts a program's window
 in a rio window. The machine is again nanoFahr's C VM, tested and not proved. See [docs/plan9.md](docs/plan9.md).
 
+**In TempleOS:** `mfc --nfb` bytecode runs there, windows included, on nanoFahr's VM translated into HolyC: see
+[host/templeos](host/templeos/README.md).
+
 ## Building
 
 It needs [nanoFahr](https://github.com/PUtils/nanoFahr) beside this repository, or `NANOFAHR=path`, CompCert, clang, a static raylib, in `RAYLIB=path`, by default `/opt/homebrew`, and
