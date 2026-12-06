@@ -6,8 +6,10 @@
 # in place of nanoFahr's hol/vm/rt/nfrt.c, and is built with clang, as the compiled code is assembled. clang also builds the window's
 # host code, as raylib cannot go through CompCert, and a sanitizer build of the tests, as CompCert has no sanitizers. That one never ships.
 #
-# For mfc --target web, mfc also carries nanoFahr's web runner, web/nfweb.c around the C VM in web/nf_vm.c, built as WebAssembly with no
-# C library, and the page in host/web/page.html. That VM is not proved: nanoFahr's web/README.md says how it is tested.
+# For mfc --target web, mfc also carries nanoFahr's proved web runner, hol/wasm/runner/nfrun.wasm, whose bytes nfrun_file_correct is
+# about, with host/web/proved.html and host/web/coi.js, the page and service worker of --web worker and jspi. For --web c, it carries
+# nanoFahr's web/nfweb.c around the C VM in web/nf_vm.c, built as WebAssembly with no C library, and the page in host/web/page.html. That
+# VM is not proved: nanoFahr's web/README.md says how it is tested.
 
 CCOMP  ?= ccomp
 CLANG  ?= clang
@@ -39,6 +41,7 @@ endif
 # A clang with the WebAssembly target and linker, for the web runner: emscripten's has both.
 WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
 NF_WEB   = $(NANOFAHR)/web
+NF_WASM  = $(NANOFAHR)/hol/wasm/runner
 WEB_SRC  = $(NF_WEB)/nfweb.c $(NF_WEB)/nf_vm.c $(NF_WEB)/nf_sqrt.c $(NF_TOOLS)/nf_file.c
 
 # Linked statically, so a built program needs nothing installed.
@@ -91,7 +94,8 @@ $(BUILD)/nfweb.wasm: $(WEB_SRC) $(NF_WEB)/nf_vm.h $(NF_TOOLS)/nf_file.h
 	"$(WASM_CC)" --target=wasm32 -std=c11 -O2 -ffp-contract=off -ffreestanding -nostdlib -Wall -Wextra -Werror -I$(NF_WEB) -I$(NF_TOOLS) \
 	  -Wl,--no-entry -Wl,--export-memory -Wl,--strip-all -o $@ $(WEB_SRC)
 
-$(BUILD)/runner_data.o: $(BUILD)/mfrun $(BUILD)/mfrun_window $(BUILD)/nfweb.wasm host/web/page.html tools/embed.py
+$(BUILD)/runner_data.o: $(BUILD)/mfrun $(BUILD)/mfrun_window $(BUILD)/nfweb.wasm host/web/page.html $(NF_WASM)/nfrun.wasm \
+                        host/web/proved.html host/web/coi.js tools/embed.py
 	$(PYTHON) tools/embed.py $(BUILD)/mfrun mf_runner $(BUILD)/runner_data.c
 	$(PYTHON) tools/embed.py $(BUILD)/mfrun_window mf_window_runner $(BUILD)/window_data.c
 	cat $(BUILD)/window_data.c >> $(BUILD)/runner_data.c
@@ -99,17 +103,23 @@ $(BUILD)/runner_data.o: $(BUILD)/mfrun $(BUILD)/mfrun_window $(BUILD)/nfweb.wasm
 	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
 	$(PYTHON) tools/embed.py host/web/page.html mf_web_page $(BUILD)/web_data.c
 	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
+	$(PYTHON) tools/embed.py $(NF_WASM)/nfrun.wasm mf_proved_runner $(BUILD)/web_data.c
+	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
+	$(PYTHON) tools/embed.py host/web/proved.html mf_proved_page $(BUILD)/web_data.c
+	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
+	$(PYTHON) tools/embed.py host/web/coi.js mf_coi $(BUILD)/web_data.c
+	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
 	$(CCOMP) -c -o $@ $(BUILD)/runner_data.c
 
 $(BUILD)/nfas_lib.c: $(NF_TOOLS)/nfas.c
 	mkdir -p $(BUILD)
 	printf '#define main nfas_main\n#include "$(abspath $(NF_TOOLS))/nfas.c"\n' > $@
 
-$(BUILD)/mfc: $(SRC) $(HDR) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
-	$(CCOMP) -O -Isrc -Ihost -I$(NF_TOOLS) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
+$(BUILD)/mfc: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
+	$(CCOMP) -O -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
 
-$(BUILD)/mfc_asan: $(SRC) $(HDR) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
-	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Ihost -I$(NF_TOOLS) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
+$(BUILD)/mfc_asan: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
+	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
 
 test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/mfrun_record
 	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c host/mfrecord.c

@@ -8,6 +8,6 @@ Generated from the documentation blocks in `src/`, by `tools/gen_internals.py`. 
 - [`src/check.c`](check.md): 67 functions
 - [`src/gen.c`](gen.md): 73 functions
 - [`src/lex.c`](lex.md): 24 functions
-- [`src/main.c`](main.md): 8 functions
+- [`src/main.c`](main.md): 13 functions
 - [`src/parse.c`](parse.md): 34 functions
 - [`src/proofs.c`](proofs.md): 40 functions

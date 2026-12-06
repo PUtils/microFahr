@@ -10,15 +10,18 @@ mfc examples/life.mfahr -o life
 
 `life` is an ordinary executable: your program, plus nanoFahr's machine to keep it in its sandbox. It needs nothing else to run. `examples/fire.mfahr` builds the same way and opens a window.
 
-**In a web page:** `mfc examples/life.mfahr --target web -o out` writes `out/index.html` and `out/life.wasm`. Serve the directory, for
-example with `python3 -m http.server -d out`, and open it: the program prints into the page, and a window is a canvas. The machine
-in a page is not the proved one. CakeML has no WebAssembly backend, so it is nanoFahr's C VM compiled to WebAssembly, tested against
-the proved machine; nanoFahr's TRUST.md says what that leaves, and its `docs/design/webassembly.md` the routes to a proved one.
+**In a web page:** `mfc examples/life.mfahr --target web -o out` writes `out/index.html`, `out/life.wasm` and `out/coi.js`. Serve
+the directory, for example with `python3 -m http.server -d out`, and open it: the program prints into the page, and a window is a
+canvas. The machine in the page is nanoFahr's proved runner, compiled to WebAssembly in the logic: nanoFahr's `nfrun_file_correct`
+is about the bytes of `life.wasm`. It runs in a web worker, which needs the page to be cross-origin isolated; `coi.js` sees to
+that where the server does not. `--web jspi` runs it on the page instead, through JavaScript Promise Integration, in the browsers
+that have it. `--web c` builds the earlier page, with nanoFahr's C VM, tested and not proved. A proved page never falls back to
+the C VM: in a browser that cannot run it, it says so.
 
 ## Building
 
 It needs [nanoFahr](https://github.com/PUtils/nanoFahr) beside this repository, or `NANOFAHR=path`, CompCert, clang, a static raylib, in `RAYLIB=path`, by default `/opt/homebrew`, and
-a clang with the WebAssembly target and linker for the web runner, `WASM_CC`, by default emscripten's. `make test` also needs Google Chrome, or `CHROME=path`, to run the web pages.
+a clang with the WebAssembly target and linker for the C web runner, `WASM_CC`, by default emscripten's. The proved web runner is nanoFahr's `hol/wasm/runner/nfrun.wasm`. `make test` also needs Google Chrome, or `CHROME=path`, and node, to run the web pages.
 The machine in every program is nanoFahr's runner, `hol/vm/nfrun.pnk`: its loader and its VM, proved in HOL4. When nanoFahr has built
 `hol/vm/compiled/nfrun_compiled.S`, the Arm64 code it compiles in the logic and proves with `nfrun_compiled_correct`, that is the code used.
 Otherwise pass `CAKE=path`, the directory holding CakeML's `cake` (the `v3479` release for Arm64), and it compiles the same Pancake.
