@@ -15,6 +15,9 @@ example with `python3 -m http.server -d out`, and open it: the program prints in
 in a page is not the proved one. CakeML has no WebAssembly backend, so it is nanoFahr's C VM compiled to WebAssembly, tested against
 the proved machine; nanoFahr's TRUST.md says what that leaves, and its `docs/design/webassembly.md` the routes to a proved one.
 
+**In TempleOS:** `mfc --nfb` bytecode runs there, windows included, on nanoFahr's VM translated into HolyC: see
+[host/templeos](host/templeos/README.md).
+
 ## Building
 
 It needs [nanoFahr](https://github.com/PUtils/nanoFahr) beside this repository, or `NANOFAHR=path`, CompCert, clang, a static raylib, in `RAYLIB=path`, by default `/opt/homebrew`, and
