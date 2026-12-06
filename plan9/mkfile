@@ -1,0 +1,39 @@
+# mfrun for Plan 9 (9front): a program mfc --nfb wrote, in a rio window. docs/plan9.md.
+#
+#   mk               $O.out for $objtype
+#   mk install       /$objtype/bin/mfrun
+#   mk clean
+#
+# The VM is nanoFahr's C VM, web/nf_vm.c, loaded by web/nfweb.c, with the parse tools/nf_file.c, all compiled as they are with the
+# C99 headers of nanoFahr's plan9/include, as nanoFahr's own plan9/mkfile builds them. NANOFAHR is a nanoFahr checkout with plan9/.
+</$objtype/mkfile
+
+NANOFAHR=../../nanoFahr
+
+TARG=mfrun
+OFILES=\
+	mfrun.$O\
+	mfwindow.$O\
+	nfweb.$O\
+	nf_vm.$O\
+	nf_file.$O\
+	nf_sqrt9.$O\
+
+HFILES=\
+	../host/mfrun.h\
+	../host/mfwindow.h\
+	$NANOFAHR/web/nf_vm.h\
+
+BIN=/$objtype/bin
+CFLAGS=$CFLAGS -I$NANOFAHR/plan9/include -I$NANOFAHR/web -I$NANOFAHR/tools -I../host
+
+</sys/src/cmd/mkone
+
+%.$O: $NANOFAHR/web/%.c
+	$CC $CFLAGS $NANOFAHR/web/$stem.c
+
+%.$O: $NANOFAHR/tools/%.c
+	$CC $CFLAGS $NANOFAHR/tools/$stem.c
+
+%.$O: $NANOFAHR/plan9/%.c
+	$CC $CFLAGS $NANOFAHR/plan9/$stem.c
