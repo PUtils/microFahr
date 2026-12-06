@@ -15,6 +15,9 @@ example with `python3 -m http.server -d out`, and open it: the program prints in
 in a page is not the proved one. CakeML has no WebAssembly backend, so it is nanoFahr's C VM compiled to WebAssembly, tested against
 the proved machine; nanoFahr's TRUST.md says what that leaves, and its `docs/design/webassembly.md` the routes to a proved one.
 
+**On Plan 9:** `plan9/` builds `mfrun` for 9front with its own compilers. It runs bytecode from `mfc --nfb` and puts a program's window
+in a rio window. The machine is again nanoFahr's C VM, tested and not proved. See [docs/plan9.md](docs/plan9.md).
+
 ## Building
 
 It needs [nanoFahr](https://github.com/PUtils/nanoFahr) beside this repository, or `NANOFAHR=path`, CompCert, clang, a static raylib, in `RAYLIB=path`, by default `/opt/homebrew`, and
@@ -37,6 +40,7 @@ nanoFahr's prover. `make proofs HOLDIR=path` checks those in `examples/`, with t
 - [The compiler's functions](docs/internals/README.md), generated from the source.
 - [The design](docs/design.md): why the language is the way it is.
 - [Proofs in programs](docs/prover.md): `mfc --proofs`, `make proofs`, and what a proof about a function means.
+- [On Plan 9](docs/plan9.md): `mfrun` for 9front, and a window in rio.
 
 `tests/check_reference.py` fails the build if a page is missing or an example stops doing what it says.
 
