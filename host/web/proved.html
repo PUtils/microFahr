@@ -1,0 +1,377 @@
+<!doctype html>
+<!-- The page mfc --target web writes with --web worker or --web jspi, with the program's name for @NAME@ and the mode for @MODE@. Beside
+     it, @NAME@.wasm is nanoFahr's proved runner, hol/wasm/runner/nfrun.wasm with its memory sized for the program, and the program's
+     bytecode in a custom section named "nanofahr.nfb". nfrun_file_correct, in nanoFahr's hol/wasm, is about those bytes: the module does
+     what the native runner does. This script is the host: it answers the runner's six imports, as host/mfrun.c and host/mfwindow.c do,
+     in the page. It is outside the sandbox and outside the proofs. The program offers it only these capabilities:
+
+       1  hostio: print the input bytes. Returns how many.
+       2  hostio: read up to the output limit from the input box. Returns how many, 0 at its end.
+       3  host: window_open(w, h): a canvas of w by h pixels. 0, or -1.
+       4  hostio: window_show(rgba): show a frame, then wait for the next one. 0, or -1.
+       5  hostio: poll_event: the next key, click or quit, as struct Event { i64 kind; i64 key; i64 x; i64 y; }. 1, 0, or -1.
+
+     The runner is one call, main, from start to end, so it runs where it can wait for the screen's next frame:
+
+       worker  in a web worker, which waits on memory it shares with the page. Sharing memory needs the page to be cross-origin
+               isolated: served with the headers Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy:
+               require-corp. Where the server does not send them, coi.js, a service worker beside the page, adds them, and the page
+               loads itself once more.
+       jspi    on the page, through JavaScript Promise Integration: the browser suspends the module while a frame is waited for. Only
+               in browsers that have it. While it computes between frames the page does not respond, and closing the tab stops the
+               program without its quit.
+
+     A browser that cannot run the mode the page was built for gets a message, not another runner: a page of mfc's proved runner never
+     runs the unproved one.
+
+     When the program ends, body's data-status is its exit status, as the native program's would be, or 125 for a refused file, 126
+     for a trap and 2 when it does not fit; data-done is set last. data-frames counts the frames shown. Closing the tab or leaving the page
+     is a quit, and the program then has 300 ms to end; a hidden tab gets no frames, so a window program waits. With ?frames=N in the
+     URL, for tests, data-hashes lists the 32-bit FNV-1a hash of each of the first N frames, as host/mfrecord.c writes them, the N-th is
+     followed by a quit, and frames come without waiting for the screen. Browsers will not fetch a file next to a page opened from disk,
+     so the folder is served: python3 -m http.server -d DIR, then http://localhost:8000/. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@NAME@</title>
+<style>
+  :root { --bg: #fafafa; --fg: #1a1a1a; --dim: #666; --box: #fff; --line: #ccc; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161616; --fg: #e8e8e8; --dim: #999; --box: #222; --line: #444; } }
+  body { background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; }
+  h1 { font-size: 17px; margin: 0 0 12px; }
+  pre { font: 14px/1.3 ui-monospace, Menlo, monospace; background: var(--box); border: 1px solid var(--line); padding: 8px;
+        margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.3em; }
+  canvas { display: block; background: #000; image-rendering: pixelated; margin: 0 0 12px; max-width: 100%; }
+  textarea { width: 100%; box-sizing: border-box; font: 14px ui-monospace, Menlo, monospace; min-height: 5em; }
+  #status { color: var(--dim); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>@NAME@</h1>
+<div id="input" hidden>
+  <label for="stdin">Input</label>
+  <textarea id="stdin"></textarea>
+  <p><button id="go">Run</button></p>
+</div>
+<canvas id="screen" hidden tabindex="0"></canvas>
+<p><button id="stop" hidden>Stop</button></p>
+<pre id="out"></pre>
+<p id="status">Loading…</p>
+<script id="host" type="text/plain">
+"use strict";
+// The runner's imports, for the worker and for the page alike. env gives what differs: emit(message) sends the page an event of the run,
+// frameWait() waits until the frame just sent may be followed by the next, and returns a promise to wait on in jspi; nextEvent() is the
+// next key or click, or null; quitAsked() says whether the program is to be told to quit.
+function makeHost(env, file, input) {
+  const M64 = (1n << 64n) - 1n, ALL = M64;
+  const allow = new Uint8Array(16);
+  allow.set([0, 1, 1, 1, 1, 1]);
+  let memory = null, opened = false, width = 0, height = 0, inputAt = 0, quitTold = false;
+  // An array of length 0 may have any pointer, as in Pancake.
+  const bytes = (p, n) => (n === 0 ? new Uint8Array(0) : new Uint8Array(memory.buffer, p >>> 0, n >>> 0));
+  const get = (b, o) => new DataView(b.buffer, b.byteOffset, b.byteLength).getBigUint64(o, true);
+  const put = (b, o, v) => new DataView(b.buffer, b.byteOffset, b.byteLength).setBigUint64(o, BigInt.asUintN(64, v), true);
+  const nf = {
+    args(c, cl, a, al) {
+      const b = bytes(a, al);
+      [ALL, ALL, 1n << 32n, 1n << 32n, 16n, 1n, BigInt(file.length), 16n].forEach((v, i) => put(b, 8 * i, v));
+    },
+    allow(c, cl, a, al) { bytes(a, al).set(allow.subarray(0, al)); },
+    file(c, cl, a, al) { bytes(a, al).set(file); },
+    done(c, cl) {
+      const b = bytes(c, cl);
+      env.emit({ t: "done", kind: Number(get(b, 0)), x: get(b, 8), y: get(b, 16), pc: get(b, 24) });
+    },
+    // A word call: cap, a0 and a1 in, the answer out.
+    host(c, cl, a, al) {
+      const b = bytes(c, cl), cap = get(b, 0), w = get(b, 8), h = get(b, 16);
+      let r = 0n;
+      if (cap === 3n) {
+        if (opened || w <= 0n || h <= 0n || w > 16384n || h > 16384n) r = M64;
+        else { opened = true; width = Number(w); height = Number(h); env.emit({ t: "open", width, height }); }
+      }
+      put(bytes(a, al), 0, r);
+    },
+    // A byte call: cap, arg, the output limit and the input in; the answer, the output's length and the output out.
+    hostio(c, cl, a, al) {
+      const b = bytes(c, cl), o = bytes(a, al), cap = get(b, 0), limit = Number(get(b, 16)), n = cl - 24;
+      let r = 0n, len = 0;
+      if (cap === 1n) {
+        env.emit({ t: "print", text: b.slice(24) });
+        r = BigInt(n);
+      } else if (cap === 2n) {
+        len = Math.min(limit, input.length - inputAt);
+        o.set(input.subarray(inputAt, inputAt + len), 16);
+        inputAt += len;
+        r = BigInt(len);
+      } else if (cap === 4n) {
+        if (!opened || n !== width * height * 4) r = M64;
+        else {
+          env.emit({ t: "frame", rgba: b.slice(24) });
+          put(o, 0, 0n);
+          put(o, 8, 0n);
+          return env.frameWait();
+        }
+      } else if (cap === 5n) {
+        if (!opened || limit < 32) r = M64;
+        else {
+          let e = null;
+          if (env.quitAsked() && !quitTold) { quitTold = true; e = [1n, 0n, 0n, 0n]; } else e = env.nextEvent();
+          if (e) { e.forEach((v, i) => put(o, 16 + 8 * i, v)); r = 1n; }
+          len = 32;
+        }
+      }
+      put(o, 0, r);
+      put(o, 8, BigInt(len));
+    },
+  };
+  return { imports: { nf }, attach(m) { memory = m; } };
+}
+</script>
+<script id="worker" type="text/plain">
+// The worker: runs main, and waits for frames on ctl, the memory it shares with the page.
+const [FRAME, QUIT, LEAVE, DONE, HEAD, TAIL, EVENTS, SLOTS] = [0, 1, 2, 3, 4, 5, 8, 256];
+onmessage = async (msg) => {
+  const { module, file, input, shared } = msg.data;
+  const ctl = new Int32Array(shared), out = new BigInt64Array(shared, 4 * (EVENTS + 4 * SLOTS), 4);
+  const env = {
+    emit(m) {
+      if (m.t === "done") { out.set([BigInt(m.kind), m.x, m.y, m.pc].map((v) => BigInt.asIntN(64, v))); Atomics.store(ctl, DONE, 1); }
+      postMessage(m);
+    },
+    frameWait() {
+      const seen = Atomics.load(ctl, FRAME);
+      postMessage({ t: "wait", seen });
+      if (!Atomics.load(ctl, LEAVE)) Atomics.wait(ctl, FRAME, seen);
+    },
+    quitAsked: () => Atomics.load(ctl, QUIT) === 1,
+    nextEvent() {
+      const t = Atomics.load(ctl, TAIL);
+      if (t === Atomics.load(ctl, HEAD)) return null;
+      const at = EVENTS + 4 * (t % SLOTS);
+      const e = [0, 1, 2, 3].map((i) => BigInt(ctl[at + i]));
+      Atomics.store(ctl, TAIL, t + 1);
+      return e;
+    },
+  };
+  const host = makeHost(env, file, input);
+  try {
+    const inst = await WebAssembly.instantiate(module, host.imports);
+    host.attach(inst.exports.memory);
+    inst.exports.main();
+  } catch (e) {
+    postMessage({ t: "error", message: String(e) });
+  }
+  Atomics.store(ctl, DONE, Math.max(1, Atomics.load(ctl, DONE)));
+};
+</script>
+<script>
+"use strict";
+(async function () {
+  const WASM = "@NAME@.wasm";
+  const MODE = "@MODE@";
+  const out = document.getElementById("out");
+  const status = document.getElementById("status");
+  const canvas = document.getElementById("screen");
+  const stopButton = document.getElementById("stop");
+  const decoder = new TextDecoder();
+  const STATUS = { 2: "jump outside the code", 3: "illegal instruction",
+    4: "memory access out of bounds, which can be the stack running out", 5: "division by zero", 6: "capability not held",
+    7: "out of fuel", 8: "transfer larger than the I/O buffer", 9: "host fault" };
+  const REFUSED = { 1: "shorter than a header", 2: "not nanoFahr bytecode", 3: "a version this runner cannot run",
+    4: "asks for more than the limits allow", 5: "more data than memory", 6: "its sections do not fill the bytecode exactly",
+    7: "its capabilities are not strictly increasing", 8: "it requests a capability this host does not offer",
+    9: "it needs a module this host does not offer" };
+  const hostSource = document.getElementById("host").textContent;
+
+  let ended = false;
+  function end(code, message) {
+    if (ended) return;
+    ended = true;
+    out.textContent += decoder.decode();
+    status.textContent = message;
+    document.body.dataset.status = String(code);
+    document.body.dataset.done = "1";
+    stopButton.hidden = true;
+  }
+  function done(kind, x, y, pc) {
+    const s = Number(BigInt.asUintN(64, x)), yv = BigInt.asUintN(64, y);
+    if (kind === 0 && s === 1) end(Number(yv & 255n), "Exited with status " + (yv & 255n) + ".");
+    else if (kind === 0) end(126, "Stopped at instruction " + BigInt.asUintN(64, pc) + ": " + (STATUS[s] || "unknown status") + ".");
+    else if (kind === 1) end(125, "Refused: " + (REFUSED[s] || "unknown error") + ".");
+    else end(2, "Out of memory: the program does not fit in this page's memory.");
+  }
+
+  // The mode's requirements, before anything runs.
+  if (MODE === "jspi" && !(typeof WebAssembly.Suspending === "function" && typeof WebAssembly.promising === "function")) {
+    end(2, "This page was built to run in browsers with WebAssembly JavaScript Promise Integration, and this one does not have it. " +
+      "Built with mfc --web worker, it runs in any current browser.");
+    return;
+  }
+  if (MODE === "worker" && !crossOriginIsolated) {
+    // coi.js adds the headers to what this folder serves, from the next load on.
+    if ("serviceWorker" in navigator && !sessionStorage.getItem("coi-reloaded")) {
+      try {
+        await navigator.serviceWorker.register("coi.js");
+        await navigator.serviceWorker.ready;
+        sessionStorage.setItem("coi-reloaded", "1");
+        location.reload();
+        return;
+      } catch (e) { /* the message below */ }
+    }
+    end(2, "This page runs its program in a worker, which needs the page to be cross-origin isolated, and it is not: serve the folder " +
+      "with the headers Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp, or over http://localhost " +
+      "or https, where coi.js adds them.");
+    return;
+  }
+
+  let module;
+  try {
+    const response = await fetch(WASM);
+    if (!response.ok) throw new Error(response.status + " " + response.statusText);
+    module = await WebAssembly.compile(await response.arrayBuffer());
+  } catch (e) {
+    end(2, "Cannot load " + WASM + " (" + e.message + "). Opened from disk, a browser will not read it: serve this folder, " +
+      "for example with python3 -m http.server, and open it from there.");
+    return;
+  }
+  const sections = WebAssembly.Module.customSections(module, "nanofahr.nfb");
+  if (sections.length !== 1) { end(125, "refused: " + WASM + " holds no program"); return; }
+  const file = new Uint8Array(sections[0]);
+
+  // The window, as host/mfwindow.c keeps it.
+  let width = 0, height = 0, frames = 0, opened = false, context = null;
+  const KEYS = { " ": 32, Escape: 256, Enter: 257, Tab: 258, Backspace: 259, Insert: 260, Delete: 261, ArrowRight: 262,
+    ArrowLeft: 263, ArrowDown: 264, ArrowUp: 265, PageUp: 266, PageDown: 267, Home: 268, End: 269 };
+  function keyCode(e) {
+    if (e.key in KEYS) return KEYS[e.key];
+    if (/^Key[A-Z]$/.test(e.code)) return e.code.charCodeAt(3);
+    if (/^Digit[0-9]$/.test(e.code)) return e.code.charCodeAt(5);
+    return 0;
+  }
+  const record = Number(new URLSearchParams(location.search).get("frames") || 0);
+  const hashes = [];
+
+  // What a run sends: the same messages from a worker or from the page itself.
+  function opened_(w, h) {
+    width = w; height = h;
+    canvas.width = width; canvas.height = height;
+    let scale = 1;
+    while (width * (scale + 1) <= innerWidth * 3 / 4 && height * (scale + 1) <= innerHeight * 3 / 4) scale++;
+    canvas.style.width = width * scale + "px";
+    canvas.hidden = false;
+    stopButton.hidden = false;
+    context = canvas.getContext("2d");
+    opened = true;
+    canvas.focus();
+  }
+  function shown(rgba) {
+    context.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, height), 0, 0);
+    if (frames < record) {
+      let h = 0x811c9dc5;
+      for (const b of rgba) h = Math.imul(h ^ b, 16777619);
+      hashes.push((h >>> 0).toString(16).padStart(8, "0"));
+      document.body.dataset.hashes = hashes.join(" ");
+      if (hashes.length === record) askQuit();
+    }
+    frames++;
+    document.body.dataset.frames = String(frames);
+  }
+  function received(m) {
+    if (m.t === "print") out.textContent += decoder.decode(m.text, { stream: true });
+    else if (m.t === "open") opened_(m.width, m.height);
+    else if (m.t === "frame") shown(m.rgba);
+    else if (m.t === "done") done(m.kind, m.x, m.y, m.pc);
+    else if (m.t === "error") end(126, "The runner stopped: " + m.message + ".");
+  }
+  // The next frame may follow once the screen has shown this one; with ?frames, at once.
+  const nextFrame = (go) => (record ? setTimeout(go, 0) : requestAnimationFrame(() => go()));
+
+  let askQuit, pushEvent, leave;
+  async function run(input) {
+    status.textContent = "Running…";
+    if (MODE === "worker") {
+      const [FRAME, QUIT, LEAVE, DONE, HEAD, EVENTS, SLOTS] = [0, 1, 2, 3, 4, 8, 256];
+      const shared = new SharedArrayBuffer(4 * (EVENTS + 4 * SLOTS) + 32);
+      const ctl = new Int32Array(shared), outcome = new BigInt64Array(shared, 4 * (EVENTS + 4 * SLOTS), 4);
+      const workerSource = document.getElementById("worker").textContent;
+      const worker = new Worker(URL.createObjectURL(new Blob([hostSource, workerSource], { type: "text/javascript" })));
+      const release = () => { Atomics.add(ctl, FRAME, 1); Atomics.notify(ctl, FRAME); };
+      worker.onmessage = (e) => (e.data.t === "wait" ? nextFrame(release) : received(e.data));
+      worker.onerror = (e) => end(126, "The runner stopped: " + e.message + ".");
+      askQuit = () => { Atomics.store(ctl, QUIT, 1); };
+      pushEvent = (ev) => {
+        const h = Atomics.load(ctl, HEAD), t = Atomics.load(ctl, 5);
+        if (h - t >= SLOTS) return;
+        ev.forEach((v, i) => { ctl[EVENTS + 4 * (h % SLOTS) + i] = v; });
+        Atomics.store(ctl, HEAD, h + 1);
+      };
+      // Nothing runs after the page is hidden for good, so the quit is given, frames no longer wait, and the page waits for the end.
+      leave = () => {
+        Atomics.store(ctl, QUIT, 1);
+        Atomics.store(ctl, LEAVE, 1);
+        release();
+        const started = performance.now();
+        while (!Atomics.load(ctl, DONE) && performance.now() - started < 300) {}
+        if (Atomics.load(ctl, DONE)) { const [k, x, y, pc] = outcome; done(Number(k), x, y, pc); }
+      };
+      worker.postMessage({ module, file, input, shared });
+    } else {
+      let quit = false, leaving = false;
+      const events = [];
+      askQuit = () => { quit = true; };
+      pushEvent = (ev) => events.push(ev);
+      leave = () => { quit = true; leaving = true; };
+      const env = {
+        emit: received,
+        frameWait: () => (leaving ? undefined : new Promise((resume) => nextFrame(resume))),
+        quitAsked: () => quit,
+        nextEvent: () => (events.length ? events.shift().map(BigInt) : null),
+      };
+      const host = new Function("env", "file", "input", hostSource + "\nreturn makeHost(env, file, input);")(env, file, input);
+      host.imports.nf.hostio = new WebAssembly.Suspending(host.imports.nf.hostio);
+      try {
+        const inst = await WebAssembly.instantiate(module, host.imports);
+        host.attach(inst.exports.memory);
+        await WebAssembly.promising(inst.exports.main)();
+      } catch (e) {
+        end(126, "The runner stopped: " + e + ".");
+      }
+    }
+  }
+
+  addEventListener("keydown", (e) => {
+    const k = opened ? keyCode(e) : 0;
+    if (k !== 0 && pushEvent) { pushEvent([2, k, 0, 0]); e.preventDefault(); }
+  });
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !pushEvent) return;
+    const r = canvas.getBoundingClientRect();
+    pushEvent([3, 0, Math.floor((e.clientX - r.left) * width / r.width), Math.floor((e.clientY - r.top) * height / r.height)]);
+  });
+  stopButton.addEventListener("click", () => askQuit && askQuit());
+  addEventListener("pagehide", () => { if (opened && leave && !ended) leave(); });
+
+  // A program that reads input waits for it to be typed; any other runs at once.
+  const caps = new DataView(file.buffer, file.byteOffset);
+  let reads = false;
+  if (file.length >= 56) {
+    const count = Number(caps.getBigUint64(32, true));
+    for (let i = 0; i < count && 56 + 4 * i + 4 <= file.length; i++) if (caps.getUint32(56 + 4 * i, true) === 2) reads = true;
+  }
+  if (reads) {
+    document.getElementById("input").hidden = false;
+    status.textContent = "This program reads input: type it, then run it.";
+    document.getElementById("go").addEventListener("click", () => {
+      document.getElementById("input").hidden = true;
+      run(new TextEncoder().encode(document.getElementById("stdin").value));
+    }, { once: true });
+  } else {
+    run(new Uint8Array(0));
+  }
+})();
+</script>
+</body>
+</html>
