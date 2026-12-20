@@ -6,6 +6,10 @@
 
      1  hostio: write the input bytes to stdout. Returns how many were written.
      2  hostio: read up to the output limit from stdin. Returns how many were read.
+     6  hostio: fill the output with that many cryptographic random bytes from the operating system. Returns how many. It reads no input.
+     7  host:   the monotonic clock in nanoseconds, from an arbitrary origin. Takes no argument.
+     8  host:   the wall clock in nanoseconds since the Unix epoch. Takes no argument.
+     9  hostio: the command-line arguments, as a count then each argument's length and bytes padded to a word. A first call with no room returns the total length.
 
    Built with MF_WINDOW, for programs that ask for a window, it also offers the three in mfwindow.h. That build links raylib, so a program that only prints does not carry it.
 
@@ -15,12 +19,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
+#include <time.h>
 #include "mfrun.h"
 #ifdef MF_WINDOW
 #include "mfwindow.h"
 #endif
 
 #define TABLE_LEN 16
+#define MF_CAP_ENTROPY 6
+#define MF_CAP_CLOCK_MONO 7
+#define MF_CAP_CLOCK_WALL 8
+#define MF_CAP_ARGS 9
 #define MODULES_BUILT 1ULL
 #define MIB (1ULL << 20)
 #define STACK_BYTES (64 * MIB)
@@ -43,6 +53,8 @@ static const char *self_name;
 static const uint8_t *file;
 static uint64_t file_len;
 static uint8_t allow[TABLE_LEN];
+static int self_argc;
+static char **self_argv;
 
 /* put64
  *
@@ -285,11 +297,32 @@ void ffidone(unsigned char *c, long clen, unsigned char *a, long alen)
     stop(2);
 }
 
+/* clock_ns
+ *
+ *   static uint64_t clock_ns(clockid_t id);
+ *
+ * The named clock in nanoseconds: monotonic from an arbitrary origin, or real time since the Unix epoch.
+ *
+ * Parameters
+ *   id - which clock, CLOCK_MONOTONIC or CLOCK_REALTIME
+ *
+ * Return value
+ *   The clock's reading in nanoseconds.
+ */
+static uint64_t clock_ns(clockid_t id)
+{
+    struct timespec ts;
+    if (clock_gettime(id, &ts) != 0) {
+        stop(2);
+    }
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
 /* ffihost
  *
  *   void ffihost(unsigned char *c, long clen, unsigned char *a, long alen);
  *
- * nfrun.pnk's @host, a word call. Only opening a window is one, so without a window the machine never reaches this with a granted capability.
+ * nfrun.pnk's @host, a word call: the monotonic and wall clocks, and opening a window. The machine never reaches this with a capability it did not grant.
  *
  * Parameters
  *   c    - three words: the capability and the two arguments
@@ -302,13 +335,19 @@ void ffidone(unsigned char *c, long clen, unsigned char *a, long alen)
  */
 void ffihost(unsigned char *c, long clen, unsigned char *a, long alen)
 {
+    uint64_t cap;
     uint64_t ret = 0;
-    (void)c;
     if (clen != 24 || alen != 8) {
         stop(2);
     }
+    cap = get64(c);
+    if (cap == MF_CAP_CLOCK_MONO) {
+        ret = clock_ns(CLOCK_MONOTONIC);
+    } else if (cap == MF_CAP_CLOCK_WALL) {
+        ret = clock_ns(CLOCK_REALTIME);
+    }
 #ifdef MF_WINDOW
-    if (get64(c) == MF_CAP_WINDOW_OPEN) {
+    else if (cap == MF_CAP_WINDOW_OPEN) {
         ret = mf_window_open(get64(c + 8), get64(c + 16));
     }
 #endif
@@ -319,7 +358,7 @@ void ffihost(unsigned char *c, long clen, unsigned char *a, long alen)
  *
  *   void ffihostio(unsigned char *c, long clen, unsigned char *a, long alen);
  *
- * nfrun.pnk's @hostio, a byte call: writing to stdout, reading from stdin, and the window's.
+ * nfrun.pnk's @hostio, a byte call: writing to stdout, reading from stdin, the host's entropy, the command-line arguments, and the window's.
  *
  * Parameters
  *   c    - the capability, the argument and the output limit, one word each, then the bytes the program sent
@@ -352,6 +391,47 @@ void ffihostio(unsigned char *c, long clen, unsigned char *a, long alen)
     } else if (cap == 2) {
         n = (uint64_t)fread(a + 16, 1, (size_t)lim, stdin);
         ret = n;
+    } else if (cap == MF_CAP_ENTROPY) {
+        uint64_t got = 0;
+        while (got < lim) {
+            size_t chunk = (size_t)(lim - got);
+            if (chunk > 256) {
+                chunk = 256;
+            }
+            if (getentropy(a + 16 + got, chunk) != 0) {
+                stop(2);
+            }
+            got = got + chunk;
+        }
+        n = lim;
+        ret = lim;
+    } else if (cap == MF_CAP_ARGS) {
+        /* The command line, from this runner's own argv past argv[0]: a count, then each argument's length and
+           bytes padded up to a word, so a str value sits at each. ret is the full length; a call with too little
+           room writes nothing, so the program can ask once with none to learn the length and once with enough. */
+        uint64_t total = 8;
+        int k;
+        for (k = 1; k < self_argc; k = k + 1) {
+            uint64_t blen = (uint64_t)strlen(self_argv[k]);
+            total = total + 8 + ((blen + 7) & ~(uint64_t)7);
+        }
+        if (lim >= total) {
+            uint64_t off = 8;
+            put64(a + 16, (uint64_t)(self_argc - 1));
+            for (k = 1; k < self_argc; k = k + 1) {
+                uint64_t blen = (uint64_t)strlen(self_argv[k]);
+                uint64_t pad = (blen + 7) & ~(uint64_t)7;
+                put64(a + 16 + off, blen);
+                off = off + 8;
+                memcpy(a + 16 + off, self_argv[k], (size_t)blen);
+                if (pad > blen) {
+                    memset(a + 16 + off + blen, 0, (size_t)(pad - blen));
+                }
+                off = off + pad;
+            }
+            n = total;
+        }
+        ret = total;
     }
 #ifdef MF_WINDOW
     else if (cap == MF_CAP_WINDOW_SHOW) {
@@ -497,8 +577,8 @@ static uint64_t heap_bytes(void)
  * Finds the bytecode at the end of this file and hands it to nfrun.pnk, which loads and runs it and ends the process through ffidone.
  *
  * Parameters
- *   argc - unused
- *   argv - only its first, for messages
+ *   argc - the count, for capability 9
+ *   argv - argv[0] for messages, and all of them for capability 9
  *
  * Return value
  *   One of the statuses at the top of this file, when the bytecode cannot be found or the heap cannot be had.
@@ -510,7 +590,8 @@ int main(int argc, char **argv)
     uint64_t len = 0;
     uint64_t heap;
     int i;
-    (void)argc;
+    self_argc = argc;
+    self_argv = argv;
     self_name = argv[0];
     self = read_self(argv[0], &self_len);
     if (self == NULL) {
@@ -531,6 +612,10 @@ int main(int argc, char **argv)
     file_len = len;
     allow[1] = 1;
     allow[2] = 1;
+    allow[MF_CAP_ENTROPY] = 1;
+    allow[MF_CAP_CLOCK_MONO] = 1;
+    allow[MF_CAP_CLOCK_WALL] = 1;
+    allow[MF_CAP_ARGS] = 1;
 #ifdef MF_WINDOW
     allow[MF_CAP_WINDOW_OPEN] = 1;
     allow[MF_CAP_WINDOW_SHOW] = 1;

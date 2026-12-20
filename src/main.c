@@ -477,6 +477,10 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
     memset(allow, 0, sizeof allow);
     allow[1] = 1;
     allow[2] = 1;
+    allow[6] = 1;
+    allow[7] = 1;
+    allow[8] = 1;
+    allow[9] = 1;
     if (nf_parse(code, (uint64_t)len, &lim, &img) != NF_FILE_OK) {
         if (out != NULL) {
             fclose(out);
@@ -495,7 +499,7 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
                 fclose(out);
                 remove(out_path);
             }
-            fprintf(stderr, "%s: this program asks for a capability the built-in hosts do not offer. They offer 1, print, 2, reading stdin, 3, window_open, 4, window_show, and 5, poll_event. Use --nfb to build for another host.\n", out_path);
+            fprintf(stderr, "%s: this program asks for a capability the built-in hosts do not offer. They offer 1, print, 2, reading stdin, 6, entropy, 7, the monotonic clock, 8, the wall clock, 9, the command-line arguments, 3, window_open, 4, window_show, and 5, poll_event. Use --nfb to build for another host.\n", out_path);
             return 1;
         }
     }
