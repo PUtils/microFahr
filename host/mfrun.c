@@ -10,6 +10,7 @@
      7  host:   the monotonic clock in nanoseconds, from an arbitrary origin. Takes no argument.
      8  host:   the wall clock in nanoseconds since the Unix epoch. Takes no argument.
      9  hostio: the command-line arguments, as a count then each argument's length and bytes padded to a word. A first call with no room returns the total length.
+    10  hostio: files, under one call whose argument word chooses the operation: open, read, write, seek, stat, mkdir, exists and remove. It is off unless MFRUN_FS_ROOT names a directory; then every path is taken within that directory and may not escape it. Returns a handle or a count when it works, or minus an error code.
 
    Built with MF_WINDOW, for programs that ask for a window, it also offers the three in mfwindow.h. That build links raylib, so a program that only prints does not carry it.
 
@@ -21,6 +22,11 @@
 #include <string.h>
 #include <sys/random.h>
 #include <time.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "mfrun.h"
 #ifdef MF_WINDOW
 #include "mfwindow.h"
@@ -31,6 +37,9 @@
 #define MF_CAP_CLOCK_MONO 7
 #define MF_CAP_CLOCK_WALL 8
 #define MF_CAP_ARGS 9
+#define MF_CAP_FS 10
+#define FS_MAX_HANDLES 256
+#define FS_INFO_LEN 17
 #define MODULES_BUILT 1ULL
 #define MIB (1ULL << 20)
 #define STACK_BYTES (64 * MIB)
@@ -55,6 +64,9 @@ static uint64_t file_len;
 static uint8_t allow[TABLE_LEN];
 static int self_argc;
 static char **self_argv;
+static int fs_fd[FS_MAX_HANDLES];
+static char fs_root[PATH_MAX];
+static int fs_enabled;
 
 /* put64
  *
@@ -354,6 +366,468 @@ void ffihost(unsigned char *c, long clen, unsigned char *a, long alen)
     put64(a, ret);
 }
 
+/* fs_err
+ *
+ *   static int64_t fs_err(void);
+ *
+ * The current errno as one of the file capability's error codes, a negative number the program reads
+ * back as a FileError. A code it does not name becomes other(code).
+ *
+ * Parameters
+ *   None.
+ *
+ * Return value
+ *   The negative error code.
+ */
+static int64_t fs_err(void)
+{
+    switch (errno) {
+    case ENOENT:  return -1;
+    case EACCES:  return -2;
+    case EPERM:   return -3;
+    case EEXIST:  return -4;
+    case EISDIR:  return -5;
+    case ENOTDIR: return -6;
+    case EBADF:   return -7;
+    case EMFILE:
+    case ENFILE:  return -9;
+    case EFBIG:
+    case ENOSPC:
+    case EOVERFLOW: return -10;
+    default:      return -(1000 + (int64_t)(errno & 0xffff));
+    }
+}
+
+/* fs_resolve
+ *
+ *   static int64_t fs_resolve(const uint8_t *p, uint64_t plen, char *out);
+ *
+ * Turns a path the program gave into one under the sandbox root, written to out (PATH_MAX bytes). The
+ * path is taken within the root, so a leading slash, a ".." component or an embedded zero is refused.
+ * This is the interim sandbox; the access policy from fahr.config supersedes it once the launcher
+ * passes it through.
+ *
+ * Parameters
+ *   p    - the path bytes
+ *   plen - how many
+ *   out  - PATH_MAX bytes for the resolved path
+ *
+ * Return value
+ *   0 on success, or a negative error code.
+ */
+static int64_t fs_resolve(const uint8_t *p, uint64_t plen, char *out)
+{
+    uint64_t i;
+    char rel[PATH_MAX];
+    const char *s;
+    int rn;
+    if (plen == 0 || plen >= (uint64_t)sizeof(rel)) {
+        return -1;
+    }
+    for (i = 0; i < plen; i = i + 1) {
+        if (p[i] == 0) {
+            return -1;
+        }
+        rel[i] = (char)p[i];
+    }
+    rel[plen] = 0;
+    if (rel[0] == '/') {
+        return -2;
+    }
+    s = rel;
+    while (*s != 0) {
+        if ((s == rel || s[-1] == '/') && s[0] == '.' && s[1] == '.' && (s[2] == '/' || s[2] == 0)) {
+            return -2;
+        }
+        s = s + 1;
+    }
+    rn = snprintf(out, PATH_MAX, "%s/%s", fs_root, rel);
+    if (rn < 0 || rn >= PATH_MAX) {
+        return -1;
+    }
+    return 0;
+}
+
+/* fs_alloc
+ *
+ *   static int64_t fs_alloc(int fd);
+ *
+ * Puts an open file descriptor in the handle table and returns its handle, or refuses when the table
+ * is full.
+ *
+ * Parameters
+ *   fd - the open descriptor
+ *
+ * Return value
+ *   The handle, or -9 when no slot is free.
+ */
+static int64_t fs_alloc(int fd)
+{
+    int i;
+    for (i = 0; i < FS_MAX_HANDLES; i = i + 1) {
+        if (fs_fd[i] < 0) {
+            fs_fd[i] = fd;
+            return i;
+        }
+    }
+    return -9;
+}
+
+/* fs_get
+ *
+ *   static int fs_get(uint32_t handle);
+ *
+ * The descriptor an open handle names, or -1 when the handle names no open file.
+ *
+ * Parameters
+ *   handle - the handle
+ *
+ * Return value
+ *   The descriptor, or -1.
+ */
+static int fs_get(uint32_t handle)
+{
+    if (handle >= (uint32_t)FS_MAX_HANDLES) {
+        return -1;
+    }
+    return fs_fd[handle];
+}
+
+/* fs_open
+ *
+ *   static int64_t fs_open(const uint8_t *p, uint64_t plen, uint32_t flags);
+ *
+ * Opens the path within the sandbox and returns a handle. The flag bits are 1 read, 2 write, 4 append,
+ * 8 create, 16 truncate and 32 new (create and fail if it exists).
+ *
+ * Parameters
+ *   p     - the path bytes
+ *   plen  - how many
+ *   flags - the open-mode bits
+ *
+ * Return value
+ *   A handle, or a negative error code.
+ */
+static int64_t fs_open(const uint8_t *p, uint64_t plen, uint32_t flags)
+{
+    char path[PATH_MAX];
+    int of;
+    int fd;
+    int64_t h;
+    int64_t e = fs_resolve(p, plen, path);
+    if (e < 0) {
+        return e;
+    }
+    if ((flags & 1) && (flags & 2)) {
+        of = O_RDWR;
+    } else if (flags & 2) {
+        of = O_WRONLY;
+    } else {
+        of = O_RDONLY;
+    }
+    if (flags & 4) { of = of | O_APPEND; }
+    if (flags & 8) { of = of | O_CREAT; }
+    if (flags & 16) { of = of | O_TRUNC; }
+    if (flags & 32) { of = of | O_CREAT | O_EXCL; }
+    fd = open(path, of, 0644);
+    if (fd < 0) {
+        return fs_err();
+    }
+    h = fs_alloc(fd);
+    if (h < 0) {
+        close(fd);
+        return h;
+    }
+    return h;
+}
+
+/* fs_close
+ *
+ *   static int64_t fs_close(uint32_t handle);
+ *
+ * Closes an open handle and frees its slot.
+ *
+ * Parameters
+ *   handle - the handle
+ *
+ * Return value
+ *   0 on success, or a negative error code.
+ */
+static int64_t fs_close(uint32_t handle)
+{
+    int fd = fs_get(handle);
+    if (fd < 0) {
+        return -7;
+    }
+    fs_fd[handle] = -1;
+    if (close(fd) < 0) {
+        return fs_err();
+    }
+    return 0;
+}
+
+/* fs_read
+ *
+ *   static int64_t fs_read(uint32_t handle, uint8_t *out, uint64_t lim, uint64_t *np);
+ *
+ * Reads up to the output limit from an open handle into out, and reports how many bytes it wrote.
+ *
+ * Parameters
+ *   handle - the handle
+ *   out    - where the bytes go
+ *   lim    - the output limit
+ *   np     - set to how many bytes were written
+ *
+ * Return value
+ *   The bytes read, 0 at end of file, or a negative error code.
+ */
+static int64_t fs_read(uint32_t handle, uint8_t *out, uint64_t lim, uint64_t *np)
+{
+    int fd = fs_get(handle);
+    ssize_t got;
+    if (fd < 0) {
+        return -7;
+    }
+    got = read(fd, out, (size_t)lim);
+    if (got < 0) {
+        return fs_err();
+    }
+    *np = (uint64_t)got;
+    return (int64_t)got;
+}
+
+/* fs_write
+ *
+ *   static int64_t fs_write(uint32_t handle, const uint8_t *inp, uint64_t inlen);
+ *
+ * Writes the input bytes to an open handle.
+ *
+ * Parameters
+ *   handle - the handle
+ *   inp    - the bytes
+ *   inlen  - how many
+ *
+ * Return value
+ *   The bytes written, or a negative error code.
+ */
+static int64_t fs_write(uint32_t handle, const uint8_t *inp, uint64_t inlen)
+{
+    int fd = fs_get(handle);
+    ssize_t put;
+    if (fd < 0) {
+        return -7;
+    }
+    put = write(fd, inp, (size_t)inlen);
+    if (put < 0) {
+        return fs_err();
+    }
+    return (int64_t)put;
+}
+
+/* fs_seek
+ *
+ *   static int64_t fs_seek(uint32_t handle, const uint8_t *inp, uint64_t inlen, uint32_t whence);
+ *
+ * Moves an open handle's position. The input is the signed offset as eight little-endian bytes, and
+ * whence is 0 from the start, 1 from the current position or 2 from the end.
+ *
+ * Parameters
+ *   handle - the handle
+ *   inp    - the eight offset bytes
+ *   inlen  - how many bytes were given
+ *   whence - where the offset is measured from
+ *
+ * Return value
+ *   The new position, or a negative error code.
+ */
+static int64_t fs_seek(uint32_t handle, const uint8_t *inp, uint64_t inlen, uint32_t whence)
+{
+    int fd = fs_get(handle);
+    int w;
+    off_t pos;
+    int64_t off;
+    if (fd < 0) {
+        return -7;
+    }
+    if (inlen < 8) {
+        return -1;
+    }
+    off = (int64_t)get64(inp);
+    if (whence == 1) {
+        w = SEEK_CUR;
+    } else if (whence == 2) {
+        w = SEEK_END;
+    } else {
+        w = SEEK_SET;
+    }
+    pos = lseek(fd, (off_t)off, w);
+    if (pos < 0) {
+        return fs_err();
+    }
+    return (int64_t)pos;
+}
+
+/* fs_stat
+ *
+ *   static int64_t fs_stat(const uint8_t *p, uint64_t plen, uint8_t *out, uint64_t lim, uint64_t *np);
+ *
+ * Writes a path's information as the blob [size: 8 bytes][isDir: 1 byte][mtime: 8 bytes], all
+ * little-endian, when the output has room, and reports the blob's length so a first call with no room
+ * can size the buffer.
+ *
+ * Parameters
+ *   p    - the path bytes
+ *   plen - how many
+ *   out  - where the blob goes
+ *   lim  - the output limit
+ *   np   - set to how many bytes were written
+ *
+ * Return value
+ *   The blob's length, or a negative error code.
+ */
+static int64_t fs_stat(const uint8_t *p, uint64_t plen, uint8_t *out, uint64_t lim, uint64_t *np)
+{
+    char path[PATH_MAX];
+    struct stat st;
+    int64_t e = fs_resolve(p, plen, path);
+    if (e < 0) {
+        return e;
+    }
+    if (stat(path, &st) < 0) {
+        return fs_err();
+    }
+    if (lim >= FS_INFO_LEN) {
+        put64(out, (uint64_t)st.st_size);
+        out[8] = S_ISDIR(st.st_mode) ? 1 : 0;
+        put64(out + 9, (uint64_t)st.st_mtime);
+        *np = FS_INFO_LEN;
+    }
+    return FS_INFO_LEN;
+}
+
+/* fs_mkdir
+ *
+ *   static int64_t fs_mkdir(const uint8_t *p, uint64_t plen);
+ *
+ * Makes a directory within the sandbox.
+ *
+ * Parameters
+ *   p    - the path bytes
+ *   plen - how many
+ *
+ * Return value
+ *   0 on success, or a negative error code.
+ */
+static int64_t fs_mkdir(const uint8_t *p, uint64_t plen)
+{
+    char path[PATH_MAX];
+    int64_t e = fs_resolve(p, plen, path);
+    if (e < 0) {
+        return e;
+    }
+    if (mkdir(path, 0755) < 0) {
+        return fs_err();
+    }
+    return 0;
+}
+
+/* fs_exists
+ *
+ *   static int64_t fs_exists(const uint8_t *p, uint64_t plen);
+ *
+ * Whether a path exists within the sandbox.
+ *
+ * Parameters
+ *   p    - the path bytes
+ *   plen - how many
+ *
+ * Return value
+ *   1 when it exists, 0 when it does not, or a negative error code for any other trouble.
+ */
+static int64_t fs_exists(const uint8_t *p, uint64_t plen)
+{
+    char path[PATH_MAX];
+    struct stat st;
+    int64_t e = fs_resolve(p, plen, path);
+    if (e < 0) {
+        return e;
+    }
+    if (stat(path, &st) == 0) {
+        return 1;
+    }
+    if (errno == ENOENT) {
+        return 0;
+    }
+    return fs_err();
+}
+
+/* fs_remove
+ *
+ *   static int64_t fs_remove(const uint8_t *p, uint64_t plen);
+ *
+ * Removes a file or an empty directory within the sandbox.
+ *
+ * Parameters
+ *   p    - the path bytes
+ *   plen - how many
+ *
+ * Return value
+ *   0 on success, or a negative error code.
+ */
+static int64_t fs_remove(const uint8_t *p, uint64_t plen)
+{
+    char path[PATH_MAX];
+    int64_t e = fs_resolve(p, plen, path);
+    if (e < 0) {
+        return e;
+    }
+    if (remove(path) < 0) {
+        return fs_err();
+    }
+    return 0;
+}
+
+/* fs_dispatch
+ *
+ *   static int64_t fs_dispatch(uint64_t arg, const uint8_t *inp, uint64_t inlen, uint8_t *out, uint64_t lim, uint64_t *np);
+ *
+ * Runs one file operation. The argument word is op | flags << 8 | handle << 16: its low byte chooses
+ * the operation, the next byte carries the open-mode or whence bits, and the rest is an open handle.
+ *
+ * Parameters
+ *   arg   - the operation word
+ *   inp   - the input bytes (a path, the data to write, or a seek offset)
+ *   inlen - how many
+ *   out   - where output bytes go (data read, or a stat blob)
+ *   lim   - the output limit
+ *   np    - set to how many output bytes were written
+ *
+ * Return value
+ *   A handle or a count when it works, or a negative error code.
+ */
+static int64_t fs_dispatch(uint64_t arg, const uint8_t *inp, uint64_t inlen, uint8_t *out, uint64_t lim, uint64_t *np)
+{
+    uint32_t op = (uint32_t)(arg & 0xff);
+    uint32_t flags = (uint32_t)((arg >> 8) & 0xff);
+    uint32_t handle = (uint32_t)((arg >> 16) & 0xffffffff);
+    *np = 0;
+    if (!fs_enabled) {
+        return -2;
+    }
+    switch (op) {
+    case 1:  return fs_open(inp, inlen, flags);
+    case 2:  return fs_close(handle);
+    case 3:  return fs_read(handle, out, lim, np);
+    case 4:  return fs_write(handle, inp, inlen);
+    case 5:  return fs_seek(handle, inp, inlen, flags);
+    case 6:  return fs_stat(inp, inlen, out, lim, np);
+    case 7:  return fs_mkdir(inp, inlen);
+    case 8:  return fs_exists(inp, inlen);
+    case 9:  return fs_remove(inp, inlen);
+    default: return -(1000 + (int64_t)op);
+    }
+}
+
 /* ffihostio
  *
  *   void ffihostio(unsigned char *c, long clen, unsigned char *a, long alen);
@@ -432,6 +906,9 @@ void ffihostio(unsigned char *c, long clen, unsigned char *a, long alen)
             n = total;
         }
         ret = total;
+    }
+    else if (cap == MF_CAP_FS) {
+        ret = (uint64_t)fs_dispatch(get64(c + 8), c + 24, in_len, a + 16, lim, &n);
     }
 #ifdef MF_WINDOW
     else if (cap == MF_CAP_WINDOW_SHOW) {
@@ -616,6 +1093,17 @@ int main(int argc, char **argv)
     allow[MF_CAP_CLOCK_MONO] = 1;
     allow[MF_CAP_CLOCK_WALL] = 1;
     allow[MF_CAP_ARGS] = 1;
+    {
+        const char *fs_env = getenv("MFRUN_FS_ROOT");
+        int fi;
+        for (fi = 0; fi < FS_MAX_HANDLES; fi = fi + 1) {
+            fs_fd[fi] = -1;
+        }
+        if (fs_env != NULL && fs_env[0] != '\0' && realpath(fs_env, fs_root) != NULL) {
+            fs_enabled = 1;
+            allow[MF_CAP_FS] = 1;
+        }
+    }
 #ifdef MF_WINDOW
     allow[MF_CAP_WINDOW_OPEN] = 1;
     allow[MF_CAP_WINDOW_SHOW] = 1;

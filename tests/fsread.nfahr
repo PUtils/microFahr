@@ -1,0 +1,74 @@
+; Prints the file named by the first command-line argument, within the file capability's sandbox:
+; open the path for reading, read up to 4096 bytes, write them to standard output, close.
+; Ends with 0 when every step works, or 1 when a file operation answers with an error.
+.mem 16384
+.io 8192
+.code
+        ; capability 9: the command-line arguments at 512
+        li r1, 0
+        li r2, 0
+        li r3, 512
+        li r4, 2048
+        li r5, 0
+        hostio 9
+        li r9, 512
+        load64 r6, r9, 0        ; the count
+        li r7, 1
+        ltu r8, r6, r7
+        bnz r8, bad
+        li r9, 520
+        load64 r10, r9, 0       ; the path's length; its bytes are at 528
+
+        ; file open (op 1) for read (1): arg = 1 + 1 * 256 = 257
+        li r1, 528
+        mov r2, r10
+        li r3, 0
+        li r4, 0
+        li r5, 257
+        hostio 10
+        li r7, 0
+        slt r8, r0, r7
+        bnz r8, bad
+        mov r12, r0             ; the handle
+
+        ; file read (op 3) from the handle into 4096: arg = 3 + handle * 65536
+        li r7, 16
+        shl r13, r12, r7
+        li r7, 3
+        or r13, r13, r7
+        li r1, 0
+        li r2, 0
+        li r3, 4096
+        li r4, 4096
+        mov r5, r13
+        hostio 10
+        li r7, 0
+        slt r8, r0, r7
+        bnz r8, bad
+        mov r11, r0             ; how many bytes were read
+
+        ; capability 1: write those bytes to standard output
+        li r1, 4096
+        mov r2, r11
+        li r3, 0
+        li r4, 0
+        li r5, 0
+        hostio 1
+
+        ; file close (op 2) of the handle: arg = 2 + handle * 65536
+        li r7, 16
+        shl r13, r12, r7
+        li r7, 2
+        or r13, r13, r7
+        li r1, 0
+        li r2, 0
+        li r3, 0
+        li r4, 0
+        mov r5, r13
+        hostio 10
+
+        li r0, 0
+        halt r0
+bad:
+        li r0, 1
+        halt r0
