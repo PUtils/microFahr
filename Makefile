@@ -121,8 +121,9 @@ $(BUILD)/mfc: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUI
 $(BUILD)/mfc_asan: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
 	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
 
-test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/mfrun_record
+test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/mfrun $(BUILD)/mfrun_record
 	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c host/mfrecord.c
+	$(PYTHON) tests/host_caps.py $(BUILD)/nfas $(BUILD)/mfrun
 	$(PYTHON) tests/parse.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/check.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/check_reference.py $(BUILD)/mfc
