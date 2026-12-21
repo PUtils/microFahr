@@ -1,5 +1,7 @@
 <h1><img src="docs/logo/microfahr.svg" alt="microFahr" height="64"></h1>
 
+> **Work in progress — not finished.** microFahr is under active development and is tested, not yet proved. Its language and compiler are still changing, there are known gaps, and it is not ready for production use. It is public so the work can be followed and built on as it develops.
+
 The first thin slice of Fahr: a small language that compiles to [nanoFahr](https://github.com/PUtils/nanoFahr).
 It compiles real programs, and it is tested, not yet proved. See [the design](docs/design.md).
 
