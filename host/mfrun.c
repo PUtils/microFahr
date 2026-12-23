@@ -11,6 +11,8 @@
      8  host:   the wall clock in nanoseconds since the Unix epoch. Takes no argument.
      9  hostio: the command-line arguments, as a count then each argument's length and bytes padded to a word. A first call with no room returns the total length.
     10  hostio: files, under one call whose argument word chooses the operation: open, read, write, seek, stat, mkdir, exists and remove. It is off unless MFRUN_FS_ROOT names a directory; then every path is taken within that directory and may not escape it. Returns a handle or a count when it works, or minus an error code.
+    11  hostio: TCP sockets, under one call whose argument word chooses the operation: connect, send, recv, close, bind, listen and accept. It is off unless MFRUN_NET_CONNECT or MFRUN_NET_LISTEN names allowed endpoints; connect is checked against MFRUN_NET_CONNECT (host:port list) and bind against MFRUN_NET_LISTEN (port list), and MFRUN_NET_LIMIT caps how many sockets are open at once. Returns a handle or a count when it works, or minus a net error code.
+    12  hostio: UDP datagrams, under one call whose argument word chooses the operation: bind, sendto, recvfrom and close. It is gated by the same MFRUN_NET_* settings as capability 11. A datagram carries its peer address alongside its payload in the I/O buffer.
 
    Built with MF_WINDOW, for programs that ask for a window, it also offers the three in mfwindow.h. That build links raylib, so a program that only prints does not carry it.
 
@@ -25,7 +27,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <unistd.h>
 #include "mfrun.h"
 #ifdef MF_WINDOW
@@ -38,8 +44,20 @@
 #define MF_CAP_CLOCK_WALL 8
 #define MF_CAP_ARGS 9
 #define MF_CAP_FS 10
+#define MF_CAP_NET_TCP 11
+#define MF_CAP_NET_UDP 12
 #define FS_MAX_HANDLES 256
 #define FS_INFO_LEN 17
+#define NET_MAX_HANDLES 256
+#define NET_LIMIT_DEFAULT 64
+#define NET_DGRAM_MAX 65536
+
+/* send with SIGPIPE suppressed where the flag exists; SO_NOSIGPIPE and a global ignore cover the rest. */
+#ifdef MSG_NOSIGNAL
+#define NET_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define NET_SEND_FLAGS 0
+#endif
 #define MODULES_BUILT 1ULL
 #define MIB (1ULL << 20)
 #define STACK_BYTES (64 * MIB)
@@ -67,6 +85,12 @@ static char **self_argv;
 static int fs_fd[FS_MAX_HANDLES];
 static char fs_root[PATH_MAX];
 static int fs_enabled;
+static int net_fd[NET_MAX_HANDLES];
+static int net_open;
+static int net_limit;
+static int net_enabled;
+static const char *net_connect_list;
+static const char *net_listen_list;
 
 /* put64
  *
@@ -828,6 +852,602 @@ static int64_t fs_dispatch(uint64_t arg, const uint8_t *inp, uint64_t inlen, uin
     }
 }
 
+/* net_err
+ *
+ *   static int64_t net_err(void);
+ *
+ * The current errno as one of the net capabilities' error codes, a negative number the program reads
+ * back as a NetError. A code it does not name becomes other(code).
+ *
+ * Parameters
+ *   None.
+ *
+ * Return value
+ *   The negative error code.
+ */
+static int64_t net_err(void)
+{
+    switch (errno) {
+    case ECONNREFUSED: return -1;
+    case ENETUNREACH:
+    case EHOSTUNREACH: return -2;
+    case EACCES:
+    case EPERM:        return -3;
+    case ECONNRESET:   return -4;
+    case EPIPE:        return -5;
+    case ETIMEDOUT:    return -6;
+    case EAGAIN:
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+    case EWOULDBLOCK:
+#endif
+                       return -7;
+    case EADDRINUSE:   return -8;
+    case EMFILE:
+    case ENFILE:       return -9;
+    case EMSGSIZE:     return -10;
+    case EADDRNOTAVAIL:
+    case EAFNOSUPPORT: return -11;
+    default:           return -(1000 + (int64_t)(errno & 0xffff));
+    }
+}
+
+/* net_portof
+ *
+ *   static uint16_t net_portof(const struct sockaddr_storage *ss);
+ *
+ * The port a resolved address holds, in host byte order.
+ *
+ * Parameters
+ *   ss - the address
+ *
+ * Return value
+ *   The port.
+ */
+static uint16_t net_portof(const struct sockaddr_storage *ss)
+{
+    if (ss->ss_family == AF_INET6) {
+        return ntohs(((const struct sockaddr_in6 *)ss)->sin6_port);
+    }
+    return ntohs(((const struct sockaddr_in *)ss)->sin_port);
+}
+
+/* net_parse_addr
+ *
+ *   static int64_t net_parse_addr(const uint8_t *p, uint64_t plen, struct sockaddr_storage *ss, socklen_t *slen, uint64_t *blen);
+ *
+ * Reads an address blob [family:u8][port:u16 LE][addrlen:u8][addr bytes] into a socket address. Family 4
+ * is IPv4 with a 4-byte address (an 8-byte blob), family 6 is IPv6 with a 16-byte address (a 20-byte
+ * blob). No name is resolved here: the address is numeric, as the net ABI requires.
+ *
+ * Parameters
+ *   p    - the blob bytes
+ *   plen - how many bytes are available
+ *   ss   - the address to fill
+ *   slen - set to the address's length
+ *   blen - set to the blob's length, so a datagram's payload can be found past it
+ *
+ * Return value
+ *   0 on success, or -11 for a malformed address.
+ */
+static int64_t net_parse_addr(const uint8_t *p, uint64_t plen, struct sockaddr_storage *ss, socklen_t *slen, uint64_t *blen)
+{
+    uint16_t port;
+    if (plen < 4) {
+        return -11;
+    }
+    port = (uint16_t)((uint16_t)p[1] | ((uint16_t)p[2] << 8));
+    memset(ss, 0, sizeof *ss);
+    if (p[0] == 4) {
+        struct sockaddr_in *in = (struct sockaddr_in *)ss;
+        if (p[3] != 4 || plen < 8) {
+            return -11;
+        }
+        in->sin_family = AF_INET;
+        in->sin_port = htons(port);
+        memcpy(&in->sin_addr, p + 4, 4);
+        *slen = (socklen_t)sizeof *in;
+        *blen = 8;
+        return 0;
+    }
+    if (p[0] == 6) {
+        struct sockaddr_in6 *in6 = (struct sockaddr_in6 *)ss;
+        if (p[3] != 16 || plen < 20) {
+            return -11;
+        }
+        in6->sin6_family = AF_INET6;
+        in6->sin6_port = htons(port);
+        memcpy(&in6->sin6_addr, p + 4, 16);
+        *slen = (socklen_t)sizeof *in6;
+        *blen = 20;
+        return 0;
+    }
+    return -11;
+}
+
+/* net_make_addr
+ *
+ *   static uint64_t net_make_addr(const struct sockaddr_storage *ss, uint8_t *out, uint64_t lim, uint64_t *np);
+ *
+ * Writes a peer address as the same blob shape net_parse_addr reads, when the output has room, and
+ * reports the blob's length either way.
+ *
+ * Parameters
+ *   ss  - the peer address
+ *   out - where the blob goes
+ *   lim - the output limit
+ *   np  - set to how many bytes were written
+ *
+ * Return value
+ *   The blob's length.
+ */
+static uint64_t net_make_addr(const struct sockaddr_storage *ss, uint8_t *out, uint64_t lim, uint64_t *np)
+{
+    uint16_t port = net_portof(ss);
+    if (ss->ss_family == AF_INET6) {
+        if (lim >= 20) {
+            const struct sockaddr_in6 *in6 = (const struct sockaddr_in6 *)ss;
+            out[0] = 6;
+            out[1] = (uint8_t)(port & 0xff);
+            out[2] = (uint8_t)(port >> 8);
+            out[3] = 16;
+            memcpy(out + 4, &in6->sin6_addr, 16);
+            *np = 20;
+        }
+        return 20;
+    }
+    if (lim >= 8) {
+        const struct sockaddr_in *in = (const struct sockaddr_in *)ss;
+        out[0] = 4;
+        out[1] = (uint8_t)(port & 0xff);
+        out[2] = (uint8_t)(port >> 8);
+        out[3] = 4;
+        memcpy(out + 4, &in->sin_addr, 4);
+        *np = 8;
+    }
+    return 8;
+}
+
+/* net_list_has
+ *
+ *   static int net_list_has(const char *list, const char *item);
+ *
+ * Whether a comma-, space- or tab-separated list names an item exactly. An empty or unset list names
+ * nothing, so the default is to deny.
+ *
+ * Parameters
+ *   list - the list, or NULL
+ *   item - the item to find
+ *
+ * Return value
+ *   1 when the list names the item, 0 when it does not.
+ */
+static int net_list_has(const char *list, const char *item)
+{
+    size_t ilen = strlen(item);
+    const char *s = list;
+    if (s == NULL) {
+        return 0;
+    }
+    while (*s != '\0') {
+        const char *start;
+        size_t len;
+        while (*s == ',' || *s == ' ' || *s == '\t') {
+            s = s + 1;
+        }
+        start = s;
+        while (*s != '\0' && *s != ',' && *s != ' ' && *s != '\t') {
+            s = s + 1;
+        }
+        len = (size_t)(s - start);
+        if (len == ilen && memcmp(start, item, len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* net_hostport
+ *
+ *   static void net_hostport(const struct sockaddr_storage *ss, char *buf, size_t n);
+ *
+ * Renders an address as the "numeric-host:port" string the allowlist is matched against.
+ *
+ * Parameters
+ *   ss  - the address
+ *   buf - where the string goes
+ *   n   - its capacity
+ *
+ * Return value
+ *   None.
+ */
+static void net_hostport(const struct sockaddr_storage *ss, char *buf, size_t n)
+{
+    char host[INET6_ADDRSTRLEN];
+    const void *addr;
+    host[0] = '\0';
+    if (ss->ss_family == AF_INET6) {
+        addr = &((const struct sockaddr_in6 *)ss)->sin6_addr;
+    } else {
+        addr = &((const struct sockaddr_in *)ss)->sin_addr;
+    }
+    if (inet_ntop(ss->ss_family, addr, host, sizeof host) == NULL) {
+        host[0] = '\0';
+    }
+    snprintf(buf, n, "%s:%u", host, (unsigned)net_portof(ss));
+}
+
+/* net_nosigpipe
+ *
+ *   static void net_nosigpipe(int fd);
+ *
+ * Keeps a write to a closed peer from raising SIGPIPE on the systems that offer the per-socket option;
+ * the rest are covered by the global ignore set in main.
+ *
+ * Parameters
+ *   fd - the socket
+ *
+ * Return value
+ *   None.
+ */
+static void net_nosigpipe(int fd)
+{
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#else
+    (void)fd;
+#endif
+}
+
+/* net_alloc
+ *
+ *   static int64_t net_alloc(int fd);
+ *
+ * Puts an open socket in the handle table and returns its handle, or refuses when the table is full or
+ * the open-socket limit is reached.
+ *
+ * Parameters
+ *   fd - the open socket
+ *
+ * Return value
+ *   The handle, or -9 when no slot is free or the limit is reached.
+ */
+static int64_t net_alloc(int fd)
+{
+    int i;
+    if (net_limit > 0 && net_open >= net_limit) {
+        return -9;
+    }
+    for (i = 0; i < NET_MAX_HANDLES; i = i + 1) {
+        if (net_fd[i] < 0) {
+            net_fd[i] = fd;
+            net_open = net_open + 1;
+            return i;
+        }
+    }
+    return -9;
+}
+
+/* net_get
+ *
+ *   static int net_get(uint32_t handle);
+ *
+ * The socket an open handle names, or -1 when the handle names no open socket.
+ *
+ * Parameters
+ *   handle - the handle
+ *
+ * Return value
+ *   The socket, or -1.
+ */
+static int net_get(uint32_t handle)
+{
+    if (handle >= (uint32_t)NET_MAX_HANDLES) {
+        return -1;
+    }
+    return net_fd[handle];
+}
+
+/* net_close
+ *
+ *   static int64_t net_close(uint32_t handle);
+ *
+ * Closes an open socket handle and frees its slot.
+ *
+ * Parameters
+ *   handle - the handle
+ *
+ * Return value
+ *   0 on success, or a negative error code.
+ */
+static int64_t net_close(uint32_t handle)
+{
+    int fd = net_get(handle);
+    if (fd < 0) {
+        errno = EBADF;
+        return net_err();
+    }
+    net_fd[handle] = -1;
+    net_open = net_open - 1;
+    if (close(fd) < 0) {
+        return net_err();
+    }
+    return 0;
+}
+
+/* net_bind_socket
+ *
+ *   static int64_t net_bind_socket(int type, const uint8_t *inp, uint64_t inlen);
+ *
+ * Opens a socket of the given type, binds it to the local address the input blob names after checking
+ * the port against the listen allowlist, and returns its handle. Shared by TCP bind and UDP bind.
+ *
+ * Parameters
+ *   type  - SOCK_STREAM or SOCK_DGRAM
+ *   inp   - the local address blob
+ *   inlen - how many bytes
+ *
+ * Return value
+ *   A handle, or a negative error code.
+ */
+static int64_t net_bind_socket(int type, const uint8_t *inp, uint64_t inlen)
+{
+    struct sockaddr_storage ss;
+    socklen_t slen;
+    uint64_t blen;
+    char pb[16];
+    int fd;
+    int one = 1;
+    int64_t h;
+    int64_t e = net_parse_addr(inp, inlen, &ss, &slen, &blen);
+    if (e < 0) {
+        return e;
+    }
+    snprintf(pb, sizeof pb, "%u", (unsigned)net_portof(&ss));
+    if (!net_list_has(net_listen_list, pb)) {
+        return -3;
+    }
+    fd = socket(ss.ss_family, type, 0);
+    if (fd < 0) {
+        return net_err();
+    }
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (bind(fd, (struct sockaddr *)&ss, slen) < 0) {
+        e = net_err();
+        close(fd);
+        return e;
+    }
+    h = net_alloc(fd);
+    if (h < 0) {
+        close(fd);
+        return h;
+    }
+    return h;
+}
+
+/* net_tcp_dispatch
+ *
+ *   static int64_t net_tcp_dispatch(uint64_t arg, const uint8_t *inp, uint64_t inlen, uint8_t *out, uint64_t lim, uint64_t *np);
+ *
+ * Runs one TCP operation. The argument word is op | flags << 8 | handle << 16: its low byte chooses the
+ * operation (1 connect, 2 send, 3 recv, 4 close, 5 bind, 6 listen, 7 accept) and the rest is an open
+ * handle for the operations that act on one.
+ *
+ * Parameters
+ *   arg   - the operation word
+ *   inp   - the input bytes (an address blob, data to send, or a listen backlog)
+ *   inlen - how many
+ *   out   - where output bytes go (received data, or an accepted peer address)
+ *   lim   - the output limit
+ *   np    - set to how many output bytes were written
+ *
+ * Return value
+ *   A handle or a count when it works, or a negative error code.
+ */
+static int64_t net_tcp_dispatch(uint64_t arg, const uint8_t *inp, uint64_t inlen, uint8_t *out, uint64_t lim, uint64_t *np)
+{
+    uint32_t op = (uint32_t)(arg & 0xff);
+    uint32_t handle = (uint32_t)((arg >> 16) & 0xffffffff);
+    struct sockaddr_storage ss;
+    socklen_t slen;
+    uint64_t blen;
+    char hp[80];
+    int fd;
+    int64_t h;
+    int64_t e;
+    ssize_t r;
+    *np = 0;
+    if (!net_enabled) {
+        return -3;
+    }
+    switch (op) {
+    case 1:
+        e = net_parse_addr(inp, inlen, &ss, &slen, &blen);
+        if (e < 0) {
+            return e;
+        }
+        net_hostport(&ss, hp, sizeof hp);
+        if (!net_list_has(net_connect_list, hp)) {
+            return -3;
+        }
+        fd = socket(ss.ss_family, SOCK_STREAM, 0);
+        if (fd < 0) {
+            return net_err();
+        }
+        net_nosigpipe(fd);
+        if (connect(fd, (struct sockaddr *)&ss, slen) < 0) {
+            e = net_err();
+            close(fd);
+            return e;
+        }
+        h = net_alloc(fd);
+        if (h < 0) {
+            close(fd);
+            return h;
+        }
+        return h;
+    case 2:
+        fd = net_get(handle);
+        if (fd < 0) {
+            errno = EBADF;
+            return net_err();
+        }
+        r = send(fd, inp, (size_t)inlen, NET_SEND_FLAGS);
+        if (r < 0) {
+            return net_err();
+        }
+        return (int64_t)r;
+    case 3:
+        fd = net_get(handle);
+        if (fd < 0) {
+            errno = EBADF;
+            return net_err();
+        }
+        r = recv(fd, out, (size_t)lim, 0);
+        if (r < 0) {
+            return net_err();
+        }
+        *np = (uint64_t)r;
+        return (int64_t)r;
+    case 4:
+        return net_close(handle);
+    case 5:
+        return net_bind_socket(SOCK_STREAM, inp, inlen);
+    case 6:
+        fd = net_get(handle);
+        if (fd < 0) {
+            errno = EBADF;
+            return net_err();
+        }
+        {
+            int backlog = 16;
+            if (inlen >= 8) {
+                int64_t b = (int64_t)get64(inp);
+                if (b > 0 && b < 1024) {
+                    backlog = (int)b;
+                }
+            }
+            if (listen(fd, backlog) < 0) {
+                return net_err();
+            }
+        }
+        return 0;
+    case 7:
+        fd = net_get(handle);
+        if (fd < 0) {
+            errno = EBADF;
+            return net_err();
+        }
+        {
+            struct sockaddr_storage peer;
+            socklen_t plen = (socklen_t)sizeof peer;
+            int nfd = accept(fd, (struct sockaddr *)&peer, &plen);
+            if (nfd < 0) {
+                return net_err();
+            }
+            net_nosigpipe(nfd);
+            h = net_alloc(nfd);
+            if (h < 0) {
+                close(nfd);
+                return h;
+            }
+            net_make_addr(&peer, out, lim, np);
+            return h;
+        }
+    default:
+        return -(1000 + (int64_t)op);
+    }
+}
+
+/* net_udp_dispatch
+ *
+ *   static int64_t net_udp_dispatch(uint64_t arg, const uint8_t *inp, uint64_t inlen, uint8_t *out, uint64_t lim, uint64_t *np);
+ *
+ * Runs one UDP operation. The argument word is op | flags << 8 | handle << 16: its low byte chooses the
+ * operation (1 bind, 2 sendto, 3 recvfrom, 4 close). sendto takes [address blob][payload] as input;
+ * recvfrom writes [address blob][payload] as output.
+ *
+ * Parameters
+ *   arg   - the operation word
+ *   inp   - the input bytes (a local address blob, or a peer address blob then a payload)
+ *   inlen - how many
+ *   out   - where output bytes go (a peer address blob then the received payload)
+ *   lim   - the output limit
+ *   np    - set to how many output bytes were written
+ *
+ * Return value
+ *   A handle or a count when it works, or a negative error code.
+ */
+static int64_t net_udp_dispatch(uint64_t arg, const uint8_t *inp, uint64_t inlen, uint8_t *out, uint64_t lim, uint64_t *np)
+{
+    uint32_t op = (uint32_t)(arg & 0xff);
+    uint32_t handle = (uint32_t)((arg >> 16) & 0xffffffff);
+    struct sockaddr_storage ss;
+    socklen_t slen;
+    uint64_t blen;
+    char hp[80];
+    int fd;
+    int64_t e;
+    ssize_t r;
+    *np = 0;
+    if (!net_enabled) {
+        return -3;
+    }
+    switch (op) {
+    case 1:
+        return net_bind_socket(SOCK_DGRAM, inp, inlen);
+    case 2:
+        e = net_parse_addr(inp, inlen, &ss, &slen, &blen);
+        if (e < 0) {
+            return e;
+        }
+        net_hostport(&ss, hp, sizeof hp);
+        if (!net_list_has(net_connect_list, hp)) {
+            return -3;
+        }
+        fd = net_get(handle);
+        if (fd < 0) {
+            errno = EBADF;
+            return net_err();
+        }
+        r = sendto(fd, inp + blen, (size_t)(inlen - blen), NET_SEND_FLAGS, (struct sockaddr *)&ss, slen);
+        if (r < 0) {
+            return net_err();
+        }
+        return (int64_t)r;
+    case 3:
+        fd = net_get(handle);
+        if (fd < 0) {
+            errno = EBADF;
+            return net_err();
+        }
+        {
+            struct sockaddr_storage peer;
+            socklen_t plen = (socklen_t)sizeof peer;
+            uint8_t buf[NET_DGRAM_MAX];
+            uint64_t bl;
+            uint64_t need;
+            r = recvfrom(fd, buf, sizeof buf, 0, (struct sockaddr *)&peer, &plen);
+            if (r < 0) {
+                return net_err();
+            }
+            bl = (peer.ss_family == AF_INET6) ? 20 : 8;
+            need = bl + (uint64_t)r;
+            if (need > lim) {
+                return -10;
+            }
+            net_make_addr(&peer, out, lim, np);
+            memcpy(out + bl, buf, (size_t)r);
+            *np = need;
+            return (int64_t)need;
+        }
+    case 4:
+        return net_close(handle);
+    default:
+        return -(1000 + (int64_t)op);
+    }
+}
+
 /* ffihostio
  *
  *   void ffihostio(unsigned char *c, long clen, unsigned char *a, long alen);
@@ -909,6 +1529,10 @@ void ffihostio(unsigned char *c, long clen, unsigned char *a, long alen)
     }
     else if (cap == MF_CAP_FS) {
         ret = (uint64_t)fs_dispatch(get64(c + 8), c + 24, in_len, a + 16, lim, &n);
+    } else if (cap == MF_CAP_NET_TCP) {
+        ret = (uint64_t)net_tcp_dispatch(get64(c + 8), c + 24, in_len, a + 16, lim, &n);
+    } else if (cap == MF_CAP_NET_UDP) {
+        ret = (uint64_t)net_udp_dispatch(get64(c + 8), c + 24, in_len, a + 16, lim, &n);
     }
 #ifdef MF_WINDOW
     else if (cap == MF_CAP_WINDOW_SHOW) {
@@ -1102,6 +1726,34 @@ int main(int argc, char **argv)
         if (fs_env != NULL && fs_env[0] != '\0' && realpath(fs_env, fs_root) != NULL) {
             fs_enabled = 1;
             allow[MF_CAP_FS] = 1;
+        }
+    }
+    {
+        const char *connect_env = getenv("MFRUN_NET_CONNECT");
+        const char *listen_env = getenv("MFRUN_NET_LISTEN");
+        const char *limit_env = getenv("MFRUN_NET_LIMIT");
+        int ni;
+        for (ni = 0; ni < NET_MAX_HANDLES; ni = ni + 1) {
+            net_fd[ni] = -1;
+        }
+        if (connect_env != NULL && connect_env[0] != '\0') {
+            net_connect_list = connect_env;
+        }
+        if (listen_env != NULL && listen_env[0] != '\0') {
+            net_listen_list = listen_env;
+        }
+        if (net_connect_list != NULL || net_listen_list != NULL) {
+            net_enabled = 1;
+            net_limit = NET_LIMIT_DEFAULT;
+            if (limit_env != NULL && limit_env[0] != '\0') {
+                long lv = strtol(limit_env, NULL, 10);
+                if (lv > 0 && lv <= NET_MAX_HANDLES) {
+                    net_limit = (int)lv;
+                }
+            }
+            allow[MF_CAP_NET_TCP] = 1;
+            allow[MF_CAP_NET_UDP] = 1;
+            signal(SIGPIPE, SIG_IGN);
         }
     }
 #ifdef MF_WINDOW
