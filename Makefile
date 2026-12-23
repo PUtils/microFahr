@@ -125,6 +125,7 @@ test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/mfrun
 	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c host/mfrecord.c
 	$(PYTHON) tests/host_caps.py $(BUILD)/nfas $(BUILD)/mfrun
 	$(PYTHON) tests/host_fs.py $(BUILD)/nfas $(BUILD)/mfrun
+	$(PYTHON) tests/host_net.py $(BUILD)/nfas $(BUILD)/mfrun
 	$(PYTHON) tests/parse.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/check.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/check_reference.py $(BUILD)/mfc
