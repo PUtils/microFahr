@@ -101,9 +101,9 @@ $(BUILD)/mfrun_record: host/mfrun.c host/mfrun.h host/mfrecord.c host/mfwindow.h
 	$(CLANG) -std=c11 -O2 -Wall -Wextra -DMF_WINDOW $(NFRUN_DEF) -Ihost -o $@ $(NFRUN_S) host/mfrun.c host/mfrecord.c
 
 # nanoFahr's own assembler and runner, which the tests compare against.
-$(BUILD)/nfas: $(NF_TOOLS)/nfas.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_file.h
+$(BUILD)/nfas: $(NF_TOOLS)/nfas.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_file.h $(NF_TOOLS)/nf_crypto.c $(NF_TOOLS)/nf_crypto.h
 	mkdir -p $(BUILD)
-	$(CLANG) -std=c11 -O2 -I$(NF_TOOLS) -o $@ $(NF_TOOLS)/nfas.c $(NF_TOOLS)/nf_file.c
+	$(CLANG) -std=c11 -O2 -I$(NF_TOOLS) -o $@ $(NF_TOOLS)/nfas.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
 
 $(BUILD)/nfrun: $(NFRUN_S) $(NF_VMDIR)/rt/nfrt.c
 	mkdir -p $(BUILD)
@@ -136,11 +136,11 @@ $(BUILD)/nfas_lib.c: $(NF_TOOLS)/nfas.c
 	mkdir -p $(BUILD)
 	printf '#define main nfas_main\n#include "$(abspath $(NF_TOOLS))/nfas.c"\n' > $@
 
-$(BUILD)/mfc: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
-	$(CCOMP) -O -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
+$(BUILD)/mfc: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
+	$(CCOMP) -O -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
 
-$(BUILD)/mfc_asan: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
-	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
+$(BUILD)/mfc_asan: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
+	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
 
 test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/mfrun $(BUILD)/mfrun_record
 	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c host/mfrecord.c host/mfdraw.c host/mfdraw_stub.c
