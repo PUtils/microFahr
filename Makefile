@@ -48,6 +48,19 @@ WEB_SRC  = $(NF_WEB)/nfweb.c $(NF_WEB)/nf_vm.c $(NF_WEB)/nf_sqrt.c $(NF_TOOLS)/n
 RAYLIB      ?= /opt/homebrew
 RAYLIB_LIBS ?= -framework Cocoa -framework IOKit -framework OpenGL -framework CoreVideo -framework CoreAudio -framework AudioToolbox
 
+# fahrdraw, for the draw runner (mfrun_draw): only its header, for the fd_check / fd_raster types. The prebuilt libfahrdraw.a is NOT
+# linked here: it is a CakeML program that defines its own cml_main and shares one cml_heap / cml_stack, and so collides with the
+# nanoFahr runner's CakeML runtime (duplicate cml_main, cake_* symbols). FAHRGPU_RASTER, when set, is the collision-free object or
+# archive giving the proved draw base -- fd_init / fd_check / fd_raster co-compiled with the runner as one Pancake module, ENOUGH!
+# slice-3 piece 2. Without it, host/mfdraw_stub.c stands in so the variant still links and exercises the capability-14 dispatch.
+FAHRDRAW       ?= ../fahrdraw
+FAHRGPU_RASTER ?=
+ifeq ($(FAHRGPU_RASTER),)
+MF_DRAW_BASE = host/mfdraw_stub.c
+else
+MF_DRAW_BASE = $(FAHRGPU_RASTER)
+endif
+
 .PHONY: all test clean install proofs
 
 # First, so that a bare make builds and never installs.
@@ -73,6 +86,14 @@ $(BUILD)/mfrun: host/mfrun.c host/mfrun.h $(NFRUN_S)
 $(BUILD)/mfrun_window: host/mfrun.c host/mfrun.h host/mfwindow.c host/mfwindow.h $(NFRUN_S)
 	mkdir -p $(BUILD)
 	$(CLANG) -std=c11 -O2 -Wall -Wextra -DMF_WINDOW $(NFRUN_DEF) -Ihost -I$(RAYLIB)/include -o $@ $(NFRUN_S) host/mfrun.c host/mfwindow.c $(RAYLIB)/lib/libraylib.a $(RAYLIB_LIBS)
+
+# The draw runner: like mfrun_window, the default runner plus one opt-in capability. It offers capability 14, FahrGPU rendering, through
+# host/mfdraw.c, linking the proved draw base (FAHRGPU_RASTER, or the host/mfdraw_stub.c placeholder until piece 2 ships). The base
+# mfrun is untouched and stays byte-identical. frc, not mfc, appends a program's bytecode to this variant.
+$(BUILD)/mfrun_draw: host/mfrun.c host/mfrun.h host/mfdraw.c host/mfdraw.h $(MF_DRAW_BASE) $(NFRUN_S)
+	mkdir -p $(BUILD)
+	$(CLANG) -std=c11 -O2 -Wall -Wextra -DMF_DRAW $(NFRUN_DEF) -Ihost -I$(FAHRDRAW)/include -o $@ \
+	  $(NFRUN_S) host/mfrun.c host/mfdraw.c $(MF_DRAW_BASE)
 
 # The window runner with host/mfrecord.c in place of the window, for tests/web.py: it writes frame hashes and needs no display.
 $(BUILD)/mfrun_record: host/mfrun.c host/mfrun.h host/mfrecord.c host/mfwindow.h $(NFRUN_S)
@@ -122,7 +143,7 @@ $(BUILD)/mfc_asan: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o 
 	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
 
 test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/mfrun $(BUILD)/mfrun_record
-	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c host/mfrecord.c
+	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c host/mfrecord.c host/mfdraw.c host/mfdraw_stub.c
 	$(PYTHON) tests/host_caps.py $(BUILD)/nfas $(BUILD)/mfrun
 	$(PYTHON) tests/host_fs.py $(BUILD)/nfas $(BUILD)/mfrun
 	$(PYTHON) tests/host_net.py $(BUILD)/nfas $(BUILD)/mfrun

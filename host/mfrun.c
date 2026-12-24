@@ -15,6 +15,7 @@
     12  hostio: UDP datagrams, under one call whose argument word chooses the operation: bind, sendto, recvfrom and close. It is gated by the same MFRUN_NET_* settings as capability 11. A datagram carries its peer address alongside its payload in the I/O buffer.
 
    Built with MF_WINDOW, for programs that ask for a window, it also offers the three in mfwindow.h. That build links raylib, so a program that only prints does not carry it.
+   Built with MF_DRAW, for programs that render through FahrGPU, it also offers capability 14 in mfdraw.h: the guest hands it a FahrGPU command buffer, the host checks it, rasterises it and writes the frame as a PPM. That build links fahrdraw, so a program that only prints does not carry it.
 
    Exit status is the program's own, modulo 256. If it does not halt, a message goes to stderr and the status is 125 for a refused file and 126 for a trap.
    Status 2 means this file itself could not be read, or the program does not fit in memory. */
@@ -36,6 +37,9 @@
 #include "mfrun.h"
 #ifdef MF_WINDOW
 #include "mfwindow.h"
+#endif
+#ifdef MF_DRAW
+#include "mfdraw.h"
 #endif
 
 #define TABLE_LEN 16
@@ -1534,6 +1538,11 @@ void ffihostio(unsigned char *c, long clen, unsigned char *a, long alen)
     } else if (cap == MF_CAP_NET_UDP) {
         ret = (uint64_t)net_udp_dispatch(get64(c + 8), c + 24, in_len, a + 16, lim, &n);
     }
+#ifdef MF_DRAW
+    else if (cap == MF_CAP_DRAW) {
+        ret = mf_draw(c + 24, in_len);
+    }
+#endif
 #ifdef MF_WINDOW
     else if (cap == MF_CAP_WINDOW_SHOW) {
         ret = mf_window_show(c + 24, in_len);
@@ -1756,6 +1765,9 @@ int main(int argc, char **argv)
             signal(SIGPIPE, SIG_IGN);
         }
     }
+#ifdef MF_DRAW
+    allow[MF_CAP_DRAW] = 1;
+#endif
 #ifdef MF_WINDOW
     allow[MF_CAP_WINDOW_OPEN] = 1;
     allow[MF_CAP_WINDOW_SHOW] = 1;
