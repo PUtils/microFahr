@@ -434,12 +434,12 @@ def executables(mfc, tmp):
 
     # A capability the host does not offer is found when building, and leaves nothing to run.
     out = os.path.join(work, "cap")
-    done = build("host void show(read u8[] t) = 7;\ni64 main() { show(\"a\"); ret 0; }\n", out)
+    done = build("host void show(read u8[] t) = 15;\ni64 main() { show(\"a\"); ret 0; }\n", out)
     if done.returncode != 1 or "do not offer" not in done.stderr or os.path.exists(out):
         bad.append(f"a capability nothing offers: exit {done.returncode}: {done.stderr[:200]}")
     # Declaring one without using it asks for nothing.
     out = os.path.join(work, "unused")
-    done = build("host void show(read u8[] t) = 7;\ni64 main() { ret 6; }\n", out)
+    done = build("host void show(read u8[] t) = 15;\ni64 main() { ret 6; }\n", out)
     if done.returncode != 0 or run([out]).returncode != 6:
         bad.append(f"a capability declared and not used: {done.stderr[:200]}")
     # Asking for a window gets the runner that has one, and only then. It says no to a frame or an event before a window is open, with no display needed.
