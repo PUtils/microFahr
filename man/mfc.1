@@ -16,6 +16,8 @@ mfc \- the MicroFahr compiler
 .I file.mfahr
 .RI [ file.mfahr ...]
 .B \-\-target web
+.RB [ \-\-web
+.IR mode ]
 .RB [ \-o
 .IR directory ]
 .RB [ \-\-heap
@@ -69,6 +71,8 @@ which is made if it is not there:
 .B index.html
 and
 .IR name .wasm,
+and for the worker mode
+.BR coi.js ,
 where
 .I name
 is the first source file's, without its extension. The page runs the program in the browser and answers its host calls there. A browser will not load the
@@ -150,6 +154,18 @@ A web page offers the same five. Printing goes to the page; reading takes what i
 to the exit status the executable would have, and
 .B data\-done
 once the program has ended.
+.TP
+.BI \-\-web " mode"
+How a web page runs its program.
+.B worker
+is the default: nanoFahr's proved runner, in a web worker. It waits on memory it shares with the page, which a browser allows only to a cross-origin isolated page, served with the headers Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp;
+.B coi.js
+adds them where the server does not, over http://localhost or https.
+.B jspi
+runs the same runner on the page, through JavaScript Promise Integration, in the browsers that have it; between frames the page does not respond, and closing the tab stops the program without its quit.
+.B c
+builds the page with nanoFahr's C VM, tested and not proved, which runs in slices.
+A page built for the proved runner, in a browser that cannot run it, says so; it never runs the C VM instead.
 .SH EXIT STATUS
 .B mfc
 exits with:
@@ -215,7 +231,9 @@ mfc life.mfahr \-S \-o life.nfahr
 .SH NOTES
 The machine the program runs on, nanoFahr's loader and VM, is proved in HOL4; only the runner's C side, which reads the bytecode and answers host calls, is not. The compiler is not yet: it is tested, so a bug in it can make a wrong program, though not one that escapes the sandbox.
 .PP
-A web page is different. CakeML, which compiles the proved machine, has no WebAssembly backend, so the page runs nanoFahr's VM in C, compiled to WebAssembly. It is not proved: it is tested against the proved machine on every conformance vector and on whole files. The sandbox in a page rests on that C, and on the browser's own WebAssembly sandbox around it.
+A web page runs the same proved runner, compiled to WebAssembly in the logic by nanoFahr's hol/wasm: its theorem nfrun_file_correct is about the bytes of the page's .wasm file, for every size of memory. What it rests on, beyond the native runner's proofs, is nanoFahr's WebAssembly semantics and its decoder of the binary format, both tested against Chrome's engine, the browser's engine, and the page's script, which answers the host calls. A page built with
+.B \-\-web c
+runs nanoFahr's VM in C instead, tested against the proved machine and not proved.
 .PP
 The language is documented in
 .B docs/reference

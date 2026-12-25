@@ -103,22 +103,21 @@ and the page's text, so it is kept to letters, digits, '-' and '_', or is "progr
 
 - None.
 
-## `write_web`
+## `write_page`
 
 ```c
-static int write_web(const char *dir, const char *name, const uint8_t *code, size_t len);
+static int write_page(const char *path, const unsigned char *page, unsigned long page_len, const char *name, const char *mode);
 ```
 
-Writes a program for a web page: DIR/index.html, the page with its host, and DIR/NAME.wasm, nanoFahr's web runner with the bytecode
-added as a custom section named "nanofahr.nfb", which a WebAssembly engine keeps and does not run.
+Writes a page with the program's name for @NAME@ and the mode for @MODE@.
 
 
 **Parameters**
 
-- dir  - the directory, which exists
-- name - the program's name, from web_name
-- code - the bytecode
-- len  - its length
+- path           - where
+- page, page_len - the page
+- name           - the program's name, from web_name
+- mode           - the mode's name, from web_modes
 
 
 **Return value**
@@ -144,10 +143,112 @@ assembled bytecode.
 
 - The declared instruction count, or -1 if the sidecar cannot be read or has no such line.
 
+## `get64`
+
+```c
+static uint64_t get64(const uint8_t *p);
+```
+
+The little-endian word at p.
+
+
+**Parameters**
+
+- p - its first byte
+
+
+**Return value**
+
+- The word.
+
+## `up8`
+
+```c
+static uint64_t up8(uint64_t v);
+```
+
+v rounded up to a multiple of 8.
+
+
+**Parameters**
+
+- v - the number, below 2 ** 63
+
+
+**Return value**
+
+- The multiple.
+
+## `web_pages`
+
+```c
+static uint64_t web_pages(const uint8_t *code, size_t len);
+```
+
+The memory the proved runner needs for this bytecode, in pages of 64 KiB, as nfrun.pnk lays it out: 320 bytes, the allow table of 16, the
+file, the capability table, the two host buffers, the program's memory and the fast interpreter's table, 16 bytes an instruction.
+
+
+**Parameters**
+
+- code, len - the bytecode, which the loader accepts
+
+
+**Return value**
+
+- The number of pages.
+
+## `put_leb_fixed`
+
+```c
+static void put_leb_fixed(uint8_t *at, uint64_t v, int width);
+```
+
+v in width bytes of LEB128, the last without its top bit: unsigned, or signed if v's top bit in the last byte is 0, as it is for every
+size the proved runner takes.
+
+
+**Parameters**
+
+- at    - where
+- v     - the number
+- width - how many bytes
+
+
+**Return value**
+
+- None.
+
+## `write_web`
+
+```c
+static int write_web(const char *dir, const char *name, const uint8_t *code, size_t len, int mode);
+```
+
+Writes a program for a web page: DIR/index.html, the page with its host, and DIR/NAME.wasm, a runner with the bytecode added as a
+custom section named "nanofahr.nfb", which a WebAssembly engine keeps and does not run. For worker and jspi the runner is nanoFahr's
+proved one, hol/wasm/runner/nfrun.wasm, with its memory set to what the program needs where nfrun_wasm.h says; for worker,
+DIR/coi.js too, the service worker that makes the page cross-origin isolated where its server does not. For c it is nanoFahr's
+web/nfweb.c around the tested C VM.
+
+
+**Parameters**
+
+- dir  - the directory, which exists
+- name - the program's name, from web_name
+- code - the bytecode
+- len  - its length
+- mode - WEB_C, WEB_WORKER or WEB_JSPI
+
+
+**Return value**
+
+- 0 on success, 1 on failure, after saying why.
+
 ## `build_program`
 
 ```c
-static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web, const char *dbg_path);
+static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web, int web_mode, const char *dbg_path);
 ```
 
 Takes assembly the rest of the way: assembles it, picks the runner that offers what it asks for, and writes the result, which is that runner with the bytecode
@@ -160,6 +261,7 @@ added. A program that does not ask for a window does not get the runner that lin
 - out_path      - what to write
 - bytecode_only - 1 to write the bytecode alone, for another host
 - web           - NULL, or the program's name, to write a web page into the directory out_path, with write_web
+- web_mode      - for a web page, how it runs: WEB_C, WEB_WORKER or WEB_JSPI
 - dbg_path      - NULL, or the .nfdbg sidecar generate_program wrote, whose instruction count is checked against the assembled bytecode
 
 
@@ -181,7 +283,8 @@ Runs the compiler. Every file is named together, sharing one namespace and one s
 - argc - the argument count
 - argv - source files, and: -o FILE to name the output, a.out by default, -S to stop at assembly, --nfb to stop at bytecode, --dump to print the
 - syntax tree, --check to only check, --heap BYTES, --proofs FILE to check one source file and write its proofs to FILE for the prover,
-- --target web to write a web page instead, into the directory -o names, web by default
+- --target web to write a web page instead, into the directory -o names, web by default, and --web c, worker or jspi for how
+- it runs: the proved runner in a worker, the default, or through JavaScript Promise Integration, or the tested C VM
 
 
 **Return value**
@@ -193,3 +296,4 @@ Runs the compiler. Every file is named together, sharing one namespace and one s
 
 - mfc main.mfahr ui.mfahr -o game
 - mfc life.mfahr --target web -o out
+- mfc fire.mfahr --target web --web jspi

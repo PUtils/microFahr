@@ -1,0 +1,50 @@
+; Host-capability test: exercises entropy (6), the monotonic and wall clocks (7, 8) and the
+; command-line arguments (9), then prints the first argument. The runner offers all four, so a
+; successful run prints that argument and ends with 0; a clock that goes backwards ends with 1.
+.mem 8192
+.io 4096
+.code
+        ; capability 6: fill 16 bytes at 256 with the host's entropy
+        li r1, 0
+        li r2, 0
+        li r3, 256
+        li r4, 16
+        li r5, 0
+        hostio 6
+
+        ; capability 7: the monotonic clock never goes backwards between two reads
+        host 7
+        mov r6, r0
+        host 7
+        mov r7, r0
+        ltu r8, r7, r6
+        bnz r8, bad
+
+        ; capability 8: the wall clock answers without faulting
+        host 8
+
+        ; capability 9: fill the command line at 512, then print the first argument
+        li r1, 0
+        li r2, 0
+        li r3, 512
+        li r4, 2048
+        li r5, 0
+        hostio 9
+        li r9, 512
+        load64 r6, r9, 0        ; the count
+        li r7, 1
+        ltu r8, r6, r7          ; fewer than one argument is a failure
+        bnz r8, bad
+        li r9, 520
+        load64 r2, r9, 0        ; the first argument's length
+        li r1, 528              ; its bytes
+        li r3, 0
+        li r4, 0
+        li r5, 0
+        hostio 1
+
+        li r0, 0
+        halt r0
+bad:
+        li r0, 1
+        halt r0

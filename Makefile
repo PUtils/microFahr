@@ -6,8 +6,10 @@
 # in place of nanoFahr's hol/vm/rt/nfrt.c, and is built with clang, as the compiled code is assembled. clang also builds the window's
 # host code, as raylib cannot go through CompCert, and a sanitizer build of the tests, as CompCert has no sanitizers. That one never ships.
 #
-# For mfc --target web, mfc also carries nanoFahr's web runner, web/nfweb.c around the C VM in web/nf_vm.c, built as WebAssembly with no
-# C library, and the page in host/web/page.html. That VM is not proved: nanoFahr's web/README.md says how it is tested.
+# For mfc --target web, mfc also carries nanoFahr's proved web runner, hol/wasm/runner/nfrun.wasm, whose bytes nfrun_file_correct is
+# about, with host/web/proved.html and host/web/coi.js, the page and service worker of --web worker and jspi. For --web c, it carries
+# nanoFahr's web/nfweb.c around the C VM in web/nf_vm.c, built as WebAssembly with no C library, and the page in host/web/page.html. That
+# VM is not proved: nanoFahr's web/README.md says how it is tested.
 
 CCOMP  ?= ccomp
 CLANG  ?= clang
@@ -39,11 +41,25 @@ endif
 # A clang with the WebAssembly target and linker, for the web runner: emscripten's has both.
 WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
 NF_WEB   = $(NANOFAHR)/web
+NF_WASM  = $(NANOFAHR)/hol/wasm/runner
 WEB_SRC  = $(NF_WEB)/nfweb.c $(NF_WEB)/nf_vm.c $(NF_WEB)/nf_sqrt.c $(NF_TOOLS)/nf_file.c
 
 # Linked statically, so a built program needs nothing installed.
 RAYLIB      ?= /opt/homebrew
 RAYLIB_LIBS ?= -framework Cocoa -framework IOKit -framework OpenGL -framework CoreVideo -framework CoreAudio -framework AudioToolbox
+
+# fahrdraw, for the draw runner (mfrun_draw): only its header, for the fd_check / fd_raster types. The prebuilt libfahrdraw.a is NOT
+# linked here: it is a CakeML program that defines its own cml_main and shares one cml_heap / cml_stack, and so collides with the
+# nanoFahr runner's CakeML runtime (duplicate cml_main, cake_* symbols). FAHRGPU_RASTER, when set, is the collision-free object or
+# archive giving the proved draw base -- fd_init / fd_check / fd_raster co-compiled with the runner as one Pancake module, ENOUGH!
+# slice-3 piece 2. Without it, host/mfdraw_stub.c stands in so the variant still links and exercises the capability-14 dispatch.
+FAHRDRAW       ?= ../fahrdraw
+FAHRGPU_RASTER ?=
+ifeq ($(FAHRGPU_RASTER),)
+MF_DRAW_BASE = host/mfdraw_stub.c
+else
+MF_DRAW_BASE = $(FAHRGPU_RASTER)
+endif
 
 .PHONY: all test clean install proofs
 
@@ -71,15 +87,23 @@ $(BUILD)/mfrun_window: host/mfrun.c host/mfrun.h host/mfwindow.c host/mfwindow.h
 	mkdir -p $(BUILD)
 	$(CLANG) -std=c11 -O2 -Wall -Wextra -DMF_WINDOW $(NFRUN_DEF) -Ihost -I$(RAYLIB)/include -o $@ $(NFRUN_S) host/mfrun.c host/mfwindow.c $(RAYLIB)/lib/libraylib.a $(RAYLIB_LIBS)
 
+# The draw runner: like mfrun_window, the default runner plus one opt-in capability. It offers capability 14, FahrGPU rendering, through
+# host/mfdraw.c, linking the proved draw base (FAHRGPU_RASTER, or the host/mfdraw_stub.c placeholder until piece 2 ships). The base
+# mfrun is untouched and stays byte-identical. frc, not mfc, appends a program's bytecode to this variant.
+$(BUILD)/mfrun_draw: host/mfrun.c host/mfrun.h host/mfdraw.c host/mfdraw.h $(MF_DRAW_BASE) $(NFRUN_S)
+	mkdir -p $(BUILD)
+	$(CLANG) -std=c11 -O2 -Wall -Wextra -DMF_DRAW $(NFRUN_DEF) -Ihost -I$(FAHRDRAW)/include -o $@ \
+	  $(NFRUN_S) host/mfrun.c host/mfdraw.c $(MF_DRAW_BASE)
+
 # The window runner with host/mfrecord.c in place of the window, for tests/web.py: it writes frame hashes and needs no display.
 $(BUILD)/mfrun_record: host/mfrun.c host/mfrun.h host/mfrecord.c host/mfwindow.h $(NFRUN_S)
 	mkdir -p $(BUILD)
 	$(CLANG) -std=c11 -O2 -Wall -Wextra -DMF_WINDOW $(NFRUN_DEF) -Ihost -o $@ $(NFRUN_S) host/mfrun.c host/mfrecord.c
 
 # nanoFahr's own assembler and runner, which the tests compare against.
-$(BUILD)/nfas: $(NF_TOOLS)/nfas.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_file.h
+$(BUILD)/nfas: $(NF_TOOLS)/nfas.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_file.h $(NF_TOOLS)/nf_crypto.c $(NF_TOOLS)/nf_crypto.h
 	mkdir -p $(BUILD)
-	$(CLANG) -std=c11 -O2 -I$(NF_TOOLS) -o $@ $(NF_TOOLS)/nfas.c $(NF_TOOLS)/nf_file.c
+	$(CLANG) -std=c11 -O2 -I$(NF_TOOLS) -o $@ $(NF_TOOLS)/nfas.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
 
 $(BUILD)/nfrun: $(NFRUN_S) $(NF_VMDIR)/rt/nfrt.c
 	mkdir -p $(BUILD)
@@ -91,7 +115,8 @@ $(BUILD)/nfweb.wasm: $(WEB_SRC) $(NF_WEB)/nf_vm.h $(NF_TOOLS)/nf_file.h
 	"$(WASM_CC)" --target=wasm32 -std=c11 -O2 -ffp-contract=off -ffreestanding -nostdlib -Wall -Wextra -Werror -I$(NF_WEB) -I$(NF_TOOLS) \
 	  -Wl,--no-entry -Wl,--export-memory -Wl,--strip-all -o $@ $(WEB_SRC)
 
-$(BUILD)/runner_data.o: $(BUILD)/mfrun $(BUILD)/mfrun_window $(BUILD)/nfweb.wasm host/web/page.html tools/embed.py
+$(BUILD)/runner_data.o: $(BUILD)/mfrun $(BUILD)/mfrun_window $(BUILD)/nfweb.wasm host/web/page.html $(NF_WASM)/nfrun.wasm \
+                        host/web/proved.html host/web/coi.js tools/embed.py
 	$(PYTHON) tools/embed.py $(BUILD)/mfrun mf_runner $(BUILD)/runner_data.c
 	$(PYTHON) tools/embed.py $(BUILD)/mfrun_window mf_window_runner $(BUILD)/window_data.c
 	cat $(BUILD)/window_data.c >> $(BUILD)/runner_data.c
@@ -99,20 +124,29 @@ $(BUILD)/runner_data.o: $(BUILD)/mfrun $(BUILD)/mfrun_window $(BUILD)/nfweb.wasm
 	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
 	$(PYTHON) tools/embed.py host/web/page.html mf_web_page $(BUILD)/web_data.c
 	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
+	$(PYTHON) tools/embed.py $(NF_WASM)/nfrun.wasm mf_proved_runner $(BUILD)/web_data.c
+	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
+	$(PYTHON) tools/embed.py host/web/proved.html mf_proved_page $(BUILD)/web_data.c
+	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
+	$(PYTHON) tools/embed.py host/web/coi.js mf_coi $(BUILD)/web_data.c
+	cat $(BUILD)/web_data.c >> $(BUILD)/runner_data.c
 	$(CCOMP) -c -o $@ $(BUILD)/runner_data.c
 
 $(BUILD)/nfas_lib.c: $(NF_TOOLS)/nfas.c
 	mkdir -p $(BUILD)
 	printf '#define main nfas_main\n#include "$(abspath $(NF_TOOLS))/nfas.c"\n' > $@
 
-$(BUILD)/mfc: $(SRC) $(HDR) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
-	$(CCOMP) -O -Isrc -Ihost -I$(NF_TOOLS) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
+$(BUILD)/mfc: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
+	$(CCOMP) -O -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
 
-$(BUILD)/mfc_asan: $(SRC) $(HDR) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
-	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Ihost -I$(NF_TOOLS) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c
+$(BUILD)/mfc_asan: $(SRC) $(HDR) $(NF_WASM)/nfrun_wasm.h $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
+	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Ihost -I$(NF_TOOLS) -I$(NF_WASM) -o $@ $(SRC) $(BUILD)/runner_data.o $(BUILD)/nfas_lib.c $(NF_TOOLS)/nf_file.c $(NF_TOOLS)/nf_crypto.c
 
-test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/mfrun_record
-	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c host/mfrecord.c
+test: $(BUILD)/mfc $(BUILD)/mfc_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/mfrun $(BUILD)/mfrun_record
+	$(PYTHON) tests/check_docs.py $(SRC) host/mfrun.c host/mfwindow.c host/mfrecord.c host/mfdraw.c host/mfdraw_stub.c
+	$(PYTHON) tests/host_caps.py $(BUILD)/nfas $(BUILD)/mfrun
+	$(PYTHON) tests/host_fs.py $(BUILD)/nfas $(BUILD)/mfrun
+	$(PYTHON) tests/host_net.py $(BUILD)/nfas $(BUILD)/mfrun
 	$(PYTHON) tests/parse.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/check.py $(BUILD)/mfc $(BUILD)/mfc_asan
 	$(PYTHON) tests/check_reference.py $(BUILD)/mfc

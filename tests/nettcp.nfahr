@@ -1,0 +1,79 @@
+; A TCP client over the net capability (11): read [address blob][payload] from standard input, connect
+; to the address, send the payload, receive the echo and print it, then close. The address blob is the
+; first 8 bytes (an IPv4 blob: family 4, port, addrlen 4, four address bytes); the payload is the rest.
+; Ends with 0 when every step works, or 1 when an operation answers with an error.
+.mem 16384
+.io 8192
+.code
+        ; capability 2: read standard input into 4096 ([blob:8][payload])
+        li r1, 0
+        li r2, 0
+        li r3, 4096
+        li r4, 4096
+        li r5, 0
+        hostio 2
+        mov r11, r0             ; total bytes read
+        li r7, 8
+        sub r12, r11, r7        ; payload length = total - 8
+
+        ; net connect (op 1): inp = blob at 4096, length 8
+        li r1, 4096
+        li r2, 8
+        li r3, 0
+        li r4, 0
+        li r5, 1
+        hostio 11
+        li r7, 0
+        slt r8, r0, r7          ; a negative answer is an error
+        bnz r8, bad
+        mov r13, r0             ; the handle
+        li r7, 16
+        shl r14, r13, r7        ; handle << 16, for the ops that take a handle
+
+        ; net send (op 2): inp = 4104 (past the blob), length = payload length
+        li r1, 4104
+        mov r2, r12
+        li r3, 0
+        li r4, 0
+        li r7, 2
+        or r5, r14, r7
+        hostio 11
+        li r7, 0
+        slt r8, r0, r7
+        bnz r8, bad
+
+        ; net recv (op 3): out = 8192, limit 4096
+        li r1, 0
+        li r2, 0
+        li r3, 8192
+        li r4, 4096
+        li r7, 3
+        or r5, r14, r7
+        hostio 11
+        li r7, 0
+        slt r8, r0, r7
+        bnz r8, bad
+        mov r15, r0             ; how many bytes came back
+
+        ; capability 1: write those bytes to standard output
+        li r1, 8192
+        mov r2, r15
+        li r3, 0
+        li r4, 0
+        li r5, 0
+        hostio 1
+
+        ; net close (op 4) of the handle
+        li r1, 0
+        li r2, 0
+        li r3, 0
+        li r4, 0
+        li r7, 4
+        or r5, r14, r7
+        hostio 11
+
+        li r0, 0
+        halt r0
+bad:
+        li r0, 1
+        halt r0
