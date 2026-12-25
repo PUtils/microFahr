@@ -125,10 +125,29 @@ added as a custom section named "nanofahr.nfb", which a WebAssembly engine keeps
 
 - 0 on success, 1 on failure, after saying why.
 
+## `dbg_code_len`
+
+```c
+static int64_t dbg_code_len(const char *dbg_path);
+```
+
+Reads the `target code_len <n>` the sidecar declares, so the caller can check it against the
+assembled bytecode.
+
+
+**Parameters**
+
+- dbg_path - the .nfdbg sidecar
+
+
+**Return value**
+
+- The declared instruction count, or -1 if the sidecar cannot be read or has no such line.
+
 ## `build_program`
 
 ```c
-static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web);
+static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web, const char *dbg_path);
 ```
 
 Takes assembly the rest of the way: assembles it, picks the runner that offers what it asks for, and writes the result, which is that runner with the bytecode
@@ -141,6 +160,7 @@ added. A program that does not ask for a window does not get the runner that lin
 - out_path      - what to write
 - bytecode_only - 1 to write the bytecode alone, for another host
 - web           - NULL, or the program's name, to write a web page into the directory out_path, with write_web
+- dbg_path      - NULL, or the .nfdbg sidecar generate_program wrote, whose instruction count is checked against the assembled bytecode
 
 
 **Return value**

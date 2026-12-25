@@ -19,6 +19,7 @@
 #include "ast.h"
 
 #define MAX_LOCALS 1024
+#define DBG_MAX_FILES 256
 #define TEMPS 6
 #define DEEP_REG 5
 #define WORD 8
@@ -38,7 +39,29 @@ typedef struct {
     Type *type;
     int kind;
     int64_t off;
+    int64_t lo_instr;   /* the instruction index where this local came into scope, for -g */
 } Local;
+
+/* The debug sidecar (-g): one row per record type. Instruction indices are body-relative while
+   generating and shifted by the startup block's length when the sidecar is written. */
+typedef struct {
+    int64_t instr;
+    int file, line, col;
+} DbgLine;
+
+typedef struct {
+    int64_t entry, lo, hi;
+    int file, line;
+    const char *name;
+} DbgFun;
+
+typedef struct {
+    int64_t lo, hi;
+    int base;           /* a register, or -1 for an absolute data address */
+    int64_t off, size;
+    char tag[40];
+    const char *name;
+} DbgVar;
 
 typedef struct {
     Node *program;
@@ -81,6 +104,20 @@ typedef struct {
     int call_cap;
     int current_fn;
     int collecting;
+    /* -g: debug-info collection. All instruction counts are body-relative; the startup block,
+       which is emitted last but placed first, is counted into startup_instr and added on output. */
+    int gen_dbg;
+    int dbg_startup;        /* 1 while gen_startup runs: count into startup_instr, record nothing */
+    int64_t body_instr;     /* code instructions emitted in the body so far (0-based next index) */
+    int64_t startup_instr;  /* code instructions in the startup block */
+    int64_t runtime_start;  /* body_instr where the runtime helpers begin (the last fun's hi) */
+    const char *cur_file;   /* the source position the next instruction will be tagged with */
+    int cur_line, cur_col;
+    const char *dbg_files[DBG_MAX_FILES];
+    int dbg_file_count;
+    DbgLine *dlines; int dline_count; int dline_cap;
+    DbgFun *dfuns; int dfun_count; int dfun_cap;
+    DbgVar *dvars; int dvar_count; int dvar_cap;
 } Gen;
 
 static void gen_expr(Gen *g, Node *n, int d, Type *want);
@@ -112,6 +149,136 @@ static void fail(const Gen *g, const Node *n, const char *message)
     mf_error(n->file, n->line, n->col, message, NULL);
 }
 
+/* dbg_file_id
+ *
+ *   static int dbg_file_id(Gen *g, const char *path);
+ *
+ * The small integer naming a source file in the sidecar (-g), adding it to the table the first
+ * time it is seen.
+ *
+ * Parameters
+ *   g    - the generator
+ *   path - the source file's path, as the lexer interned it
+ *
+ * Return value
+ *   The file's id, from 0. Paths past DBG_MAX_FILES all share id 0.
+ */
+static int dbg_file_id(Gen *g, const char *path)
+{
+    int i;
+    for (i = 0; i < g->dbg_file_count; i = i + 1) {
+        if (g->dbg_files[i] == path || strcmp(g->dbg_files[i], path) == 0) {
+            return i;
+        }
+    }
+    if (g->dbg_file_count < DBG_MAX_FILES) {
+        g->dbg_files[g->dbg_file_count] = path;
+        g->dbg_file_count = g->dbg_file_count + 1;
+        return g->dbg_file_count - 1;
+    }
+    return 0;
+}
+
+/* dbg_at
+ *
+ *   static void dbg_at(Gen *g, const Node *n);
+ *
+ * Remembers the source position that following instructions came from, so out_text can tag them
+ * in the line table (-g).
+ *
+ * Parameters
+ *   g - the generator
+ *   n - the node being generated, or NULL; one with no file leaves the position unchanged
+ *
+ * Return value
+ *   None.
+ */
+static void dbg_at(Gen *g, const Node *n)
+{
+    if (!g->gen_dbg || n == NULL || n->file == NULL) {
+        return;
+    }
+    g->cur_file = n->file;
+    g->cur_line = n->line;
+    g->cur_col = n->col;
+}
+
+/* dbg_is_instr
+ *
+ *   static int dbg_is_instr(const char *s);
+ *
+ * Whether a generated line is a code instruction (as nfas would count it), rather than a label or
+ * a blank line. mfc's assembly holds only labels and code instructions below the header: a label
+ * is an identifier run ended by ':', everything else with content is an instruction. There is no
+ * data section and the header's directives are written straight to the file, not through out_text.
+ *
+ * Parameters
+ *   s - the generated line
+ *
+ * Return value
+ *   1 if it is one 8-byte code instruction, else 0.
+ */
+static int dbg_is_instr(const char *s)
+{
+    while (*s == ' ' || *s == '\t') {
+        s = s + 1;
+    }
+    if (*s == 0 || *s == '\n' || *s == '\r' || *s == ';') {
+        return 0;
+    }
+    {
+        const char *p = s;
+        while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '.') {
+            p = p + 1;
+        }
+        if (p != s && *p == ':') {
+            return 0;   /* a label */
+        }
+    }
+    return 1;
+}
+
+/* dbg_count_instr
+ *
+ *   static void dbg_count_instr(Gen *g, const char *text);
+ *
+ * Accounts for one emitted line in the -g line table: records the source span of a code
+ * instruction and advances the instruction counter for the current phase (body or startup).
+ *
+ * Parameters
+ *   g    - the generator
+ *   text - the line about to be written
+ *
+ * Return value
+ *   None.
+ */
+static void dbg_count_instr(Gen *g, const char *text)
+{
+    if (!g->gen_dbg || !dbg_is_instr(text)) {
+        return;
+    }
+    if (g->dbg_startup) {
+        g->startup_instr = g->startup_instr + 1;
+        return;
+    }
+    if (g->cur_file != NULL) {
+        if (g->dline_count == g->dline_cap) {
+            g->dline_cap = g->dline_cap == 0 ? 256 : g->dline_cap * 2;
+            g->dlines = realloc(g->dlines, (size_t)g->dline_cap * sizeof(DbgLine));
+            if (g->dlines == NULL) {
+                fprintf(stderr, "out of memory\n");
+                exit(1);
+            }
+        }
+        g->dlines[g->dline_count].instr = g->body_instr;
+        g->dlines[g->dline_count].file = dbg_file_id(g, g->cur_file);
+        g->dlines[g->dline_count].line = g->cur_line;
+        g->dlines[g->dline_count].col = g->cur_col;
+        g->dline_count = g->dline_count + 1;
+    }
+    g->body_instr = g->body_instr + 1;
+}
+
 /* out_text
  *
  *   static void out_text(Gen *g, const char *text);
@@ -134,6 +301,7 @@ static void out_text(Gen *g, const char *text)
     if (!g->emitting) {
         return;
     }
+    dbg_count_instr(g, text);
     if (g->out_len + len + 1 > g->out_cap) {
         g->out_cap = (g->out_len + len + 1) * 2;
         g->out = realloc(g->out, g->out_cap);
@@ -784,6 +952,7 @@ static Local *add_local(Gen *g, const Node *at, const char *name, Type *type, in
     l->type = type;
     l->kind = kind;
     l->off = take_local(g, at, size);
+    l->lo_instr = g->body_instr;
     return l;
 }
 
@@ -852,6 +1021,135 @@ static const Node *find_item(const Gen *g, NodeKind kind, const char *name)
 static int64_t frame_off(const Gen *g, const Local *l)
 {
     return (int64_t)g->max_out * WORD + l->off;
+}
+
+/* dbg_type_tag
+ *
+ *   static void dbg_type_tag(char *out, size_t n, const Local *l);
+ *
+ * The rendering tag the sidecar gives a local's type: a width for a scalar, ptr for an address,
+ * and @name for a struct. A borrow's slot holds the address of what it names, so it is a ptr.
+ *
+ * Parameters
+ *   out - receives the tag
+ *   n   - its room, in bytes
+ *   l   - the local
+ *
+ * Return value
+ *   None.
+ */
+static void dbg_type_tag(char *out, size_t n, const Local *l)
+{
+    const Type *t = l->type;
+    const char *s = "u64";
+    if (l->kind == V_BORROW) {
+        s = "ptr";
+    } else {
+        switch (t->kind) {
+        case TY_I8: s = "i8"; break;
+        case TY_I16: s = "i16"; break;
+        case TY_I32: s = "i32"; break;
+        case TY_I64: s = "i64"; break;
+        case TY_U8: s = "u8"; break;
+        case TY_U16: s = "u16"; break;
+        case TY_U32: s = "u32"; break;
+        case TY_U64: s = "u64"; break;
+        case TY_F64: s = "f64"; break;
+        case TY_BOOL: s = "u8"; break;
+        case TY_PTR: s = "ptr"; break;
+        case TY_STRUCT:
+            snprintf(out, n, "@%s", t->def != NULL ? t->def->text : "struct");
+            return;
+        case TY_ARRAY: s = "ptr"; break;   /* an inline array: shown by its address */
+        default: s = "u64"; break;
+        }
+    }
+    snprintf(out, n, "%s", s);
+}
+
+/* dbg_flush_vars
+ *
+ *   static void dbg_flush_vars(Gen *g, int keep);
+ *
+ * When a scope ends, records a var line for every local above `keep` that holds a named value:
+ * its slot at r14 + frame_off, live over [lo_instr, now). mfc keeps every local in memory, so the
+ * convention's frame pointer, r14, is the base of each.
+ *
+ * Parameters
+ *   g    - the generator
+ *   keep - how many locals remain in scope; those at this index and above are leaving
+ *
+ * Return value
+ *   None.
+ */
+static void dbg_flush_vars(Gen *g, int keep)
+{
+    int i;
+    if (!g->gen_dbg || !g->emitting) {
+        return;
+    }
+    for (i = g->local_count - 1; i >= keep; i = i - 1) {
+        const Local *l = &g->locals[i];
+        DbgVar *v;
+        if (l->name == NULL || l->lo_instr >= g->body_instr) {
+            continue;   /* unnamed spill, or a slot no instruction ever saw live */
+        }
+        if (g->dvar_count == g->dvar_cap) {
+            g->dvar_cap = g->dvar_cap == 0 ? 64 : g->dvar_cap * 2;
+            g->dvars = realloc(g->dvars, (size_t)g->dvar_cap * sizeof(DbgVar));
+            if (g->dvars == NULL) {
+                fprintf(stderr, "out of memory\n");
+                exit(1);
+            }
+        }
+        v = &g->dvars[g->dvar_count];
+        v->lo = l->lo_instr;
+        v->hi = g->body_instr;
+        v->base = 14;
+        v->off = frame_off(g, l);
+        v->size = l->kind == V_BORROW ? WORD : size_of(g, g->program, l->type);
+        v->name = l->name;
+        dbg_type_tag(v->tag, sizeof v->tag, l);
+        g->dvar_count = g->dvar_count + 1;
+    }
+}
+
+/* dbg_record_fun
+ *
+ *   static void dbg_record_fun(Gen *g, const Node *f);
+ *
+ * Records a fun line as a function's label is written: its entry is the body-relative index of
+ * the instruction that follows the label. hi is filled in once the next function's entry is known.
+ *
+ * Parameters
+ *   g - the generator
+ *   f - the N_FUNC whose label was just emitted
+ *
+ * Return value
+ *   None.
+ */
+static void dbg_record_fun(Gen *g, const Node *f)
+{
+    DbgFun *fn;
+    if (!g->gen_dbg || !g->emitting) {
+        return;
+    }
+    if (g->dfun_count == g->dfun_cap) {
+        g->dfun_cap = g->dfun_cap == 0 ? 16 : g->dfun_cap * 2;
+        g->dfuns = realloc(g->dfuns, (size_t)g->dfun_cap * sizeof(DbgFun));
+        if (g->dfuns == NULL) {
+            fprintf(stderr, "out of memory\n");
+            exit(1);
+        }
+    }
+    fn = &g->dfuns[g->dfun_count];
+    fn->entry = g->body_instr;
+    fn->lo = g->body_instr;
+    fn->hi = g->body_instr;   /* patched to the next function's entry, or runtime_start */
+    fn->file = dbg_file_id(g, f->file);
+    fn->line = f->line;
+    fn->name = f->text;
+    g->dfun_count = g->dfun_count + 1;
 }
 
 /* is_const
@@ -1189,6 +1487,7 @@ static void gen_len(Gen *g, Node *base, int d)
 static void gen_addr(Gen *g, Node *n, int d)
 {
     int r = temp(d);
+    dbg_at(g, n);
     switch (n->kind) {
     case N_NAME: {
         const Local *l = find_local(g, n->text);
@@ -1771,6 +2070,7 @@ static void gen_expr(Gen *g, Node *n, int d, Type *want)
 {
     int r = temp(d);
     const Type *t = n->type;
+    dbg_at(g, n);
     if (is_const(n)) {
         int64_t value = const_value(n);
         if (want != NULL && want->kind == TY_F64) {
@@ -2192,6 +2492,7 @@ static void gen_block(Gen *g, const Node *block)
     for (s = block->a; s != NULL; s = s->next) {
         gen_statement(g, s);
     }
+    dbg_flush_vars(g, count);
     g->local_count = count;
     g->local_top = top;
 }
@@ -2211,6 +2512,7 @@ static void gen_block(Gen *g, const Node *block)
  */
 static void gen_statement(Gen *g, Node *n)
 {
+    dbg_at(g, n);
     switch (n->kind) {
     case N_BLOCK:
         gen_block(g, n);
@@ -2228,6 +2530,7 @@ static void gen_statement(Gen *g, Node *n)
             gen_statement(g, n->a);
         }
         gen_loop(g, n->b, n->c, n->d);
+        dbg_flush_vars(g, count);
         g->local_count = count;
         g->local_top = top;
         return;
@@ -2348,6 +2651,8 @@ static void gen_function_pass(Gen *g, Node *f, int first_label)
     g->frame = (int64_t)g->max_out * WORD + g->max_locals + (int64_t)g->max_spill * WORD + WORD;
     snprintf(line, sizeof line, "F%lld: ; %s\n", (long long)f->value, f->text);
     out_text(g, line);
+    dbg_at(g, f);
+    dbg_record_fun(g, f);
     load_const(g, 12, (uint64_t)g->frame);
     op3(g, "sub", 14, 14, 12);
     mem(g, "store64", 15, 14, g->frame - WORD);
@@ -2358,6 +2663,7 @@ static void gen_function_pass(Gen *g, Node *f, int first_label)
     load_const(g, 12, (uint64_t)g->frame);
     op3(g, "add", 14, 14, 12);
     out_text(g, "    jr r15\n");
+    dbg_flush_vars(g, 0);
 }
 
 /* stack_need
@@ -2801,17 +3107,84 @@ static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack, int
     }
 }
 
+/* write_sidecar
+ *
+ *   static int write_sidecar(Gen *g, const char *dbg_path);
+ *
+ * Writes the .nfdbg debug-info sidecar (nanoFahr debug/nfdbg-format.md) that mfc has collected
+ * while generating: a run-length line table mapping each instruction to its .mfahr source span,
+ * a var record per named local (its slot in the frame), a fun record per function, and a frame
+ * record declaring mfc's own call convention. Body-relative instruction indices are shifted by
+ * the startup block's length, since the startup block is written first in the .nfb.
+ *
+ * Parameters
+ *   g        - the generator, holding the collected records
+ *   dbg_path - where to write the sidecar
+ *
+ * Return value
+ *   0 on success, or 1 after reporting a write failure. The caller cross-checks the declared
+ *   code_len against the assembled file.
+ */
+static int write_sidecar(Gen *g, const char *dbg_path)
+{
+    FILE *out = fopen(dbg_path, "wb");
+    int64_t base = g->startup_instr;
+    int i;
+    int prev_file = -1, prev_line = -1, prev_col = -1;
+    if (out == NULL) {
+        fprintf(stderr, "%s: cannot write\n", dbg_path);
+        return 1;
+    }
+    fprintf(out, "nfdbg 1\n");
+    fprintf(out, "producer mfc 1\n");
+    fprintf(out, "target code_len %lld\n", (long long)(base + g->body_instr));
+    for (i = 0; i < g->dbg_file_count; i = i + 1) {
+        fprintf(out, "file %d %s\n", i, g->dbg_files[i]);
+    }
+    for (i = 0; i < g->dline_count; i = i + 1) {
+        DbgLine *r = &g->dlines[i];
+        if (r->file == prev_file && r->line == prev_line && r->col == prev_col) {
+            continue;
+        }
+        fprintf(out, "line %lld %d %d %d %d %d\n", (long long)(base + r->instr), r->file, r->line, r->col, r->line, r->col);
+        prev_file = r->file;
+        prev_line = r->line;
+        prev_col = r->col;
+    }
+    for (i = 0; i < g->dfun_count; i = i + 1) {
+        DbgFun *fn = &g->dfuns[i];
+        fprintf(out, "fun %lld %lld %lld %d %d %s\n", (long long)(base + fn->entry), (long long)(base + fn->lo),
+                (long long)(base + fn->hi), fn->file, fn->line, fn->name);
+    }
+    for (i = 0; i < g->dvar_count; i = i + 1) {
+        DbgVar *v = &g->dvars[i];
+        fprintf(out, "var %lld %lld mem %d %lld %lld %s %s\n", (long long)(base + v->lo), (long long)(base + v->hi),
+                v->base, (long long)v->off, (long long)v->size, v->tag, v->name);
+    }
+    /* mfc's call convention: jal rA, t writes the return index to r15 and jumps; the epilogue does
+       jr r15. Every local lives in the frame at an offset from the stack pointer r14, which the
+       prologue lowers and the epilogue restores. Frames are in the instance's memory. */
+    fprintf(out, "frame convention=jal ret_reg=15 fp_reg=14 stack=mem\n");
+    if (fclose(out) != 0) {
+        fprintf(stderr, "%s: cannot write\n", dbg_path);
+        remove(dbg_path);
+        return 1;
+    }
+    return 0;
+}
+
 /* generate_program
  *
- *   void generate_program(const char *file, Node *program, FILE *to, int64_t heap);
+ *   void generate_program(const char *file, Node *program, FILE *to, int64_t heap, const char *dbg_path);
  *
  * Writes a checked program as nanoFahr assembly.
  *
  * Parameters
- *   file    - the first source file's name, for a comment in the output
- *   program - the N_PROGRAM, which check_program has accepted
- *   to      - the output
- *   heap    - the heap's size in bytes, which only a program using alloc takes up
+ *   file     - the first source file's name, for a comment in the output
+ *   program  - the N_PROGRAM, which check_program has accepted
+ *   to       - the output
+ *   heap     - the heap's size in bytes, which only a program using alloc takes up
+ *   dbg_path - where to write a .nfdbg debug-info sidecar (-g), or NULL to write none
  *
  * Return value
  *   None.
@@ -2819,7 +3192,7 @@ static void gen_startup(Gen *g, FILE *to, int64_t main_index, int64_t stack, int
  * Errors
  *   A compile error for what cannot be generated yet, or memory too large to address.
  */
-void generate_program(const char *file, Node *program, FILE *to, int64_t heap)
+void generate_program(const char *file, Node *program, FILE *to, int64_t heap, const char *dbg_path)
 {
     static Gen g;
     Node *n;
@@ -2835,6 +3208,10 @@ void generate_program(const char *file, Node *program, FILE *to, int64_t heap)
     memset(&g, 0, sizeof g);
     g.program = program;
     g.io = 65536;
+    g.gen_dbg = dbg_path != NULL;
+    if (g.gen_dbg) {
+        dbg_file_id(&g, file);   /* the first source file is id 0 */
+    }
     for (n = program->a; n != NULL; n = n->next) {
         if (n->kind == N_FUNC) {
             n->value = (uint64_t)index;
@@ -2902,6 +3279,7 @@ void generate_program(const char *file, Node *program, FILE *to, int64_t heap)
     if (mem_size > 4611686018427387904LL) {
         fail(&g, program, "the heap is too large");
     }
+    g.runtime_start = g.body_instr;   /* the runtime helpers begin here, so the last fun ends here */
     gen_runtime(&g, state, heap);
     body = g.out;
     body_len = g.out_len;
@@ -2909,8 +3287,22 @@ void generate_program(const char *file, Node *program, FILE *to, int64_t heap)
     g.out_len = 0;
     g.out_cap = 0;
     fprintf(to, "; Compiled by mfc from %s.\n.mem %lld\n.io %lld\n.code\n", file, (long long)mem_size, (long long)g.io);
+    g.dbg_startup = 1;
     gen_startup(&g, to, main_index, stack, state);
+    g.dbg_startup = 0;
     if (body_len != 0) {
         fwrite(body, 1, body_len, to);
     }
+    if (g.gen_dbg) {
+        int i;
+        for (i = 0; i < g.dfun_count; i = i + 1) {
+            g.dfuns[i].hi = i + 1 < g.dfun_count ? g.dfuns[i + 1].entry : g.runtime_start;
+        }
+        if (write_sidecar(&g, dbg_path) != 0) {
+            fail(&g, program, "cannot write the debug-info sidecar");
+        }
+    }
+    free(g.dlines);
+    free(g.dfuns);
+    free(g.dvars);
 }
