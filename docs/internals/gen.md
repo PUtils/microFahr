@@ -22,6 +22,87 @@ Reports something the compiler cannot generate yet, or that a host call cannot e
 
 - Does not return.
 
+## `dbg_file_id`
+
+```c
+static int dbg_file_id(Gen *g, const char *path);
+```
+
+The small integer naming a source file in the sidecar (-g), adding it to the table the first
+time it is seen.
+
+
+**Parameters**
+
+- g    - the generator
+- path - the source file's path, as the lexer interned it
+
+
+**Return value**
+
+- The file's id, from 0. Paths past DBG_MAX_FILES all share id 0.
+
+## `dbg_at`
+
+```c
+static void dbg_at(Gen *g, const Node *n);
+```
+
+Remembers the source position that following instructions came from, so out_text can tag them
+in the line table (-g).
+
+
+**Parameters**
+
+- g - the generator
+- n - the node being generated, or NULL; one with no file leaves the position unchanged
+
+
+**Return value**
+
+- None.
+
+## `dbg_is_instr`
+
+```c
+static int dbg_is_instr(const char *s);
+```
+
+Whether a generated line is a code instruction (as nfas would count it), rather than a label or
+a blank line. mfc's assembly holds only labels and code instructions below the header: a label
+is an identifier run ended by ':', everything else with content is an instruction. There is no
+data section and the header's directives are written straight to the file, not through out_text.
+
+
+**Parameters**
+
+- s - the generated line
+
+
+**Return value**
+
+- 1 if it is one 8-byte code instruction, else 0.
+
+## `dbg_count_instr`
+
+```c
+static void dbg_count_instr(Gen *g, const char *text);
+```
+
+Accounts for one emitted line in the -g line table: records the source span of a code
+instruction and advances the instruction counter for the current phase (body or startup).
+
+
+**Parameters**
+
+- g    - the generator
+- text - the line about to be written
+
+
+**Return value**
+
+- None.
+
 ## `out_text`
 
 ```c
@@ -602,6 +683,68 @@ Gives a local's offset from the stack pointer.
 **Return value**
 
 - The offset.
+
+## `dbg_type_tag`
+
+```c
+static void dbg_type_tag(char *out, size_t n, const Local *l);
+```
+
+The rendering tag the sidecar gives a local's type: a width for a scalar, ptr for an address,
+and @name for a struct. A borrow's slot holds the address of what it names, so it is a ptr.
+
+
+**Parameters**
+
+- out - receives the tag
+- n   - its room, in bytes
+- l   - the local
+
+
+**Return value**
+
+- None.
+
+## `dbg_flush_vars`
+
+```c
+static void dbg_flush_vars(Gen *g, int keep);
+```
+
+When a scope ends, records a var line for every local above `keep` that holds a named value:
+its slot at r14 + frame_off, live over [lo_instr, now). mfc keeps every local in memory, so the
+convention's frame pointer, r14, is the base of each.
+
+
+**Parameters**
+
+- g    - the generator
+- keep - how many locals remain in scope; those at this index and above are leaving
+
+
+**Return value**
+
+- None.
+
+## `dbg_record_fun`
+
+```c
+static void dbg_record_fun(Gen *g, const Node *f);
+```
+
+Records a fun line as a function's label is written: its entry is the body-relative index of
+the instruction that follows the label. hi is filled in once the next function's entry is known.
+
+
+**Parameters**
+
+- g - the generator
+- f - the N_FUNC whose label was just emitted
+
+
+**Return value**
+
+- None.
 
 ## `is_const`
 
@@ -1495,10 +1638,34 @@ writes up to three zero bytes past the table, which is why memory has four bytes
 
 - None.
 
+## `write_sidecar`
+
+```c
+static int write_sidecar(Gen *g, const char *dbg_path);
+```
+
+Writes the .nfdbg debug-info sidecar (nanoFahr debug/nfdbg-format.md) that mfc has collected
+while generating: a run-length line table mapping each instruction to its .mfahr source span,
+a var record per named local (its slot in the frame), a fun record per function, and a frame
+record declaring mfc's own call convention. Body-relative instruction indices are shifted by
+the startup block's length, since the startup block is written first in the .nfb.
+
+
+**Parameters**
+
+- g        - the generator, holding the collected records
+- dbg_path - where to write the sidecar
+
+
+**Return value**
+
+- 0 on success, or 1 after reporting a write failure. The caller cross-checks the declared
+- code_len against the assembled file.
+
 ## `generate_program`
 
 ```c
-void generate_program(const char *file, Node *program, FILE *to, int64_t heap);
+void generate_program(const char *file, Node *program, FILE *to, int64_t heap, const char *dbg_path);
 ```
 
 Writes a checked program as nanoFahr assembly.
@@ -1506,10 +1673,11 @@ Writes a checked program as nanoFahr assembly.
 
 **Parameters**
 
-- file    - the first source file's name, for a comment in the output
-- program - the N_PROGRAM, which check_program has accepted
-- to      - the output
-- heap    - the heap's size in bytes, which only a program using alloc takes up
+- file     - the first source file's name, for a comment in the output
+- program  - the N_PROGRAM, which check_program has accepted
+- to       - the output
+- heap     - the heap's size in bytes, which only a program using alloc takes up
+- dbg_path - where to write a .nfdbg debug-info sidecar (-g), or NULL to write none
 
 
 **Return value**

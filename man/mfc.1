@@ -8,6 +8,7 @@ mfc \- the MicroFahr compiler
 .RB [ \-o
 .IR output ]
 .RB [ \-S " | " \-\-nfb ]
+.RB [ \-g ]
 .RB [ \-\-heap
 .IR bytes ]
 .br
@@ -85,6 +86,19 @@ Stops at nanoFahr assembly.
 .TP
 .B \-\-nfb
 Stops at nanoFahr bytecode, for a host other than the ones built in.
+.TP
+.B \-g
+Writes a
+.B .nfdbg
+debug-info sidecar next to the output, for the Fahr-family debugger: a line table from bytecode instructions to
+.B .mfahr
+source positions, the named local variables with their types and the frame slots that hold them, a record per function, and a record declaring MicroFahr's call convention. It goes with a bytecode build, not with
+.BR \-S ,
+.BR \-\-check ,
+.BR \-\-dump ,
+.BR \-\-proofs ,
+or
+.BR "\-\-target web" .
 .TP
 .BI \-\-heap " bytes"
 Sets the size of the heap for

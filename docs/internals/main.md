@@ -124,6 +124,25 @@ Writes a page with the program's name for @NAME@ and the mode for @MODE@.
 
 - 0 on success, 1 on failure, after saying why.
 
+## `dbg_code_len`
+
+```c
+static int64_t dbg_code_len(const char *dbg_path);
+```
+
+Reads the `target code_len <n>` the sidecar declares, so the caller can check it against the
+assembled bytecode.
+
+
+**Parameters**
+
+- dbg_path - the .nfdbg sidecar
+
+
+**Return value**
+
+- The declared instruction count, or -1 if the sidecar cannot be read or has no such line.
+
 ## `get64`
 
 ```c
@@ -229,7 +248,7 @@ web/nfweb.c around the tested C VM.
 ## `build_program`
 
 ```c
-static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web, int web_mode);
+static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web, int web_mode, const char *dbg_path);
 ```
 
 Takes assembly the rest of the way: assembles it, picks the runner that offers what it asks for, and writes the result, which is that runner with the bytecode
@@ -243,6 +262,7 @@ added. A program that does not ask for a window does not get the runner that lin
 - bytecode_only - 1 to write the bytecode alone, for another host
 - web           - NULL, or the program's name, to write a web page into the directory out_path, with write_web
 - web_mode      - for a web page, how it runs: WEB_C, WEB_WORKER or WEB_JSPI
+- dbg_path      - NULL, or the .nfdbg sidecar generate_program wrote, whose instruction count is checked against the assembled bytecode
 
 
 **Return value**

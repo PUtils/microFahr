@@ -235,6 +235,38 @@ static int write_page(const char *path, const unsigned char *page, unsigned long
     return 0;
 }
 
+/* dbg_code_len
+ *
+ *   static int64_t dbg_code_len(const char *dbg_path);
+ *
+ * Reads the `target code_len <n>` the sidecar declares, so the caller can check it against the
+ * assembled bytecode.
+ *
+ * Parameters
+ *   dbg_path - the .nfdbg sidecar
+ *
+ * Return value
+ *   The declared instruction count, or -1 if the sidecar cannot be read or has no such line.
+ */
+static int64_t dbg_code_len(const char *dbg_path)
+{
+    FILE *f = fopen(dbg_path, "rb");
+    char line[256];
+    int64_t n = -1;
+    if (f == NULL) {
+        return -1;
+    }
+    while (fgets(line, sizeof line, f) != NULL) {
+        long long v;
+        if (sscanf(line, " target code_len %lld", &v) == 1) {
+            n = (int64_t)v;
+            break;
+        }
+    }
+    fclose(f);
+    return n;
+}
+
 /* get64
  *
  *   static uint64_t get64(const uint8_t *p);
@@ -396,7 +428,7 @@ static int write_web(const char *dir, const char *name, const uint8_t *code, siz
 
 /* build_program
  *
- *   static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web, int web_mode);
+ *   static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web, int web_mode, const char *dbg_path);
  *
  * Takes assembly the rest of the way: assembles it, picks the runner that offers what it asks for, and writes the result, which is that runner with the bytecode
  * added. A program that does not ask for a window does not get the runner that links a graphics library. For a web page, the one web runner offers all five.
@@ -407,11 +439,12 @@ static int write_web(const char *dir, const char *name, const uint8_t *code, siz
  *   bytecode_only - 1 to write the bytecode alone, for another host
  *   web           - NULL, or the program's name, to write a web page into the directory out_path, with write_web
  *   web_mode      - for a web page, how it runs: WEB_C, WEB_WORKER or WEB_JSPI
+ *   dbg_path      - NULL, or the .nfdbg sidecar generate_program wrote, whose instruction count is checked against the assembled bytecode
  *
  * Return value
  *   0 on success, 1 on failure, after saying why.
  */
-static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web, int web_mode)
+static int build_program(const char *asm_path, const char *out_path, int bytecode_only, const char *web, int web_mode, const char *dbg_path)
 {
     static char nfb_path[4200];
     uint8_t allow[16];
@@ -456,6 +489,24 @@ static int build_program(const char *asm_path, const char *out_path, int bytecod
     }
     fclose(in);
     remove(nfb_path);
+    if (dbg_path != NULL) {
+        /* The sidecar's line table is keyed to instruction indices mfc counted as it generated.
+           Check that count against the bytecode the assembler actually produced, so a counting
+           bug cannot ship a sidecar that points the debugger at the wrong instructions. */
+        nf_limits dlim;
+        nf_image dimg;
+        int64_t declared = dbg_code_len(dbg_path);
+        dlim.max_code = 0xffffffffffffffffULL;
+        dlim.max_mem = 0xffffffffffffffffULL;
+        dlim.max_io = 0xffffffffffffffffULL;
+        dlim.max_caps = 0xffffffffffffffffULL;
+        dlim.allow_modules = 0xffffffffffffffffULL;
+        if (nf_parse(code, (uint64_t)len, &dlim, &dimg) != NF_FILE_OK || declared != (int64_t)dimg.code_len) {
+            remove(dbg_path);
+            fprintf(stderr, "%s: the debug sidecar's instruction count does not match the bytecode, which is a bug in this compiler\n", dbg_path);
+            return 1;
+        }
+    }
     out = NULL;
     if (web == NULL) {
         out = fopen(out_path, "wb");
@@ -565,6 +616,9 @@ int main(int argc, char **argv)
     int to_asm = 0;
     int to_nfb = 0;
     int to_web = 0;
+    int to_dbg = 0;
+    static char dbg_path[4200];
+    const char *sidecar = NULL;
     int web_mode = WEB_WORKER;
     int web_given = 0;
     int r;
@@ -578,6 +632,8 @@ int main(int argc, char **argv)
             to_asm = 1;
         } else if (strcmp(argv[i], "--nfb") == 0) {
             to_nfb = 1;
+        } else if (strcmp(argv[i], "-g") == 0) {
+            to_dbg = 1;
         } else if (strcmp(argv[i], "--target") == 0 && i + 1 < argc) {
             i = i + 1;
             if (strcmp(argv[i], "web") == 0) {
@@ -627,8 +683,12 @@ int main(int argc, char **argv)
     if ((to_web && (proofs_path != NULL || mode != NULL || to_asm || to_nfb)) || (web_given && !to_web)) {
         usage = 1;
     }
+    /* -g writes a .nfdbg sidecar next to the bytecode, so it only goes with a bytecode build. */
+    if (to_dbg && (mode != NULL || proofs_path != NULL || to_asm || to_web)) {
+        usage = 1;
+    }
     if (usage || path_count == 0 || (mode != NULL && (out_path != NULL || to_asm || to_nfb)) || (to_asm && to_nfb)) {
-        fprintf(stderr, "usage: mfc files.mfahr [-o FILE] [-S | --nfb] [--heap BYTES]\n       mfc files.mfahr --target web [--web worker|jspi|c] [-o DIR] [--heap BYTES]\n       mfc --check files.mfahr\n       mfc --dump files.mfahr\n       mfc --proofs FILE.fp file.mfahr\n");
+        fprintf(stderr, "usage: mfc files.mfahr [-o FILE] [-S | --nfb] [-g] [--heap BYTES]\n       mfc files.mfahr --target web [--web worker|jspi|c] [-o DIR] [--heap BYTES]\n       mfc --check files.mfahr\n       mfc --dump files.mfahr\n       mfc --proofs FILE.fp file.mfahr\n");
         return 2;
     }
     if (proofs_path != NULL && strcmp(proofs_path, paths[0]) == 0) {
@@ -687,12 +747,16 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: cannot write\n", asm_path);
         return 1;
     }
-    generate_program(paths[0], tree, out, heap);
+    if (to_dbg) {
+        snprintf(dbg_path, sizeof dbg_path, "%s.nfdbg", out_path);
+        sidecar = dbg_path;
+    }
+    generate_program(paths[0], tree, out, heap, sidecar);
     fclose(out);
     if (to_asm) {
         return 0;
     }
-    r = build_program(asm_path, out_path, to_nfb, to_web ? name : NULL, web_mode);
+    r = build_program(asm_path, out_path, to_nfb, to_web ? name : NULL, web_mode, sidecar);
     remove(asm_path);
     return r;
 }
