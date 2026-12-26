@@ -28,8 +28,9 @@ in a rio window. The machine is again nanoFahr's C VM, tested and not proved. Se
 
 ## Building
 
-It needs [nanoFahr](https://github.com/PUtils/nanoFahr) beside this repository, or `NANOFAHR=path`, CompCert, clang, a static raylib, in `RAYLIB=path`, by default `/opt/homebrew`, and
+It needs [nanoFahr](https://github.com/PUtils/nanoFahr) beside this repository, or `NANOFAHR=path`, clang, a static raylib, in `RAYLIB=path`, by default `/opt/homebrew`, and
 a clang with the WebAssembly target and linker for the C web runner, `WASM_CC`, by default emscripten's. The proved web runner is nanoFahr's `hol/wasm/runner/nfrun.wasm`. `make test` also needs Google Chrome, or `CHROME=path`, and node, to run the web pages.
+`mfc` is built with CompCert by default, as release builds are. Without it, `make CCOMP=clang` builds it with clang.
 The machine in every program is nanoFahr's runner, `hol/vm/nfrun.pnk`: its loader and its VM, proved in HOL4. When nanoFahr has built
 `hol/vm/compiled/nfrun_compiled.S`, the Arm64 code it compiles in the logic and proves with `nfrun_compiled_correct`, that is the code used.
 Otherwise pass `CAKE=path`, the directory holding CakeML's `cake` (the `v3479` release for Arm64), and it compiles the same Pancake.
@@ -52,6 +53,6 @@ nanoFahr's prover. `make proofs HOLDIR=path` checks those in `examples/`, with t
 
 `tests/check_reference.py` fails the build if a page is missing or an example stops doing what it says.
 
-The compiler is C, built with CompCert; the runner's C side is built with clang, as the compiled runner is assembled. **Every function has a cppreference-style block** above it, with its
+The compiler is C, built with CompCert by default; the runner's C side is built with clang, as the compiled runner is assembled. **Every function has a cppreference-style block** above it, with its
 name, synopsis, description, parameters and return value, and errors and an example where they apply.
 `tests/check_docs.py` fails the build if one is missing, or its synopsis has drifted from the code.
